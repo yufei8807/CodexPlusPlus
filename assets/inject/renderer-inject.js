@@ -1167,6 +1167,544 @@
     return await codexServiceTierModulePromises.get(namePart);
   }
 
+  function unwrapAppServerRequestClient(candidate) {
+    if (!candidate || typeof candidate !== "object") return null;
+    if (typeof candidate.sendRequest === "function") return candidate;
+    if (typeof candidate.get === "function") {
+      try {
+        const resolved = candidate.get();
+        if (resolved && typeof resolved.sendRequest === "function") return resolved;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  async function listCodexAppServerRequestClients() {
+    const module = await loadCodexAppModule("app-server-manager-signals-");
+    const clients = [];
+    const seen = new Set();
+    for (const value of Object.values(module || {})) {
+      const client = unwrapAppServerRequestClient(value);
+      if (client && !seen.has(client)) {
+        seen.add(client);
+        clients.push(client);
+      }
+    }
+    return clients;
+  }
+
+  async function findCodexAppServerRequestClient() {
+    const clients = await listCodexAppServerRequestClients();
+    if (clients.length > 0) return clients[0];
+    throw new Error("Codex app-server request client unavailable");
+  }
+
+  function sendCodexMcpRequest(method, params, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      const id = `codex-plus-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const timer = window.setTimeout(() => {
+        window.removeEventListener("message", onMessage, true);
+        reject(new Error(`Timed out waiting for MCP response: ${method}`));
+      }, timeoutMs);
+
+      const onMessage = (event) => {
+        const data = event?.data;
+        if (!data || data.type !== "mcp-response") return;
+        const message = data.message || data.response;
+        if (!message || String(message.id) !== id) return;
+        window.clearTimeout(timer);
+        window.removeEventListener("message", onMessage, true);
+        if (message.error) {
+          reject(new Error(message.error.message || String(message.error)));
+          return;
+        }
+        resolve(message.result);
+      };
+
+      window.addEventListener("message", onMessage, true);
+      window.dispatchEvent(new CustomEvent("codex-message-from-view", {
+        detail: {
+          type: "mcp-request",
+          request: {
+            id,
+            method,
+            params,
+          },
+        },
+      }));
+    });
+  }
+
+  async function sendCodexAppServerRequest(method, params, options) {
+    if (method === "account/rateLimits/read") {
+      return await sendCodexMcpRequest(method, params);
+    }
+    const verifiedClient = window.__codexPlusVerifiedAppServerRequestClient;
+    if (verifiedClient && typeof verifiedClient.sendRequest === "function") {
+      const rawSendRequest = verifiedClient.__codexPlusModelOriginalSendRequest;
+      if (typeof rawSendRequest === "function") {
+        return await rawSendRequest(method, params, options);
+      }
+      return await verifiedClient.sendRequest(method, params, options);
+    }
+    const clients = await listCodexAppServerRequestClients();
+    let lastError = null;
+    for (const client of clients) {
+      try {
+        return await client.sendRequest(method, params, options);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) throw lastError;
+    throw new Error("Codex app-server request client unavailable");
+  }
+
+  window.__codexPlusAppServer = window.__codexPlusAppServer || {};
+  window.__codexPlusAppServer.loadModule = loadCodexAppModule;
+  window.__codexPlusAppServer.listRequestClients = listCodexAppServerRequestClients;
+  window.__codexPlusAppServer.findRequestClient = findCodexAppServerRequestClient;
+  window.__codexPlusAppServer.sendRequest = sendCodexAppServerRequest;
+  window.__codexPlusAccountRateLimits = window.__codexPlusAccountRateLimits || {
+    status: "idle",
+    snapshot: null,
+    updatedAt: 0,
+    source: "",
+    error: "",
+  };
+  window.__codexPlusAccountRateLimitsStartupAt = window.__codexPlusAccountRateLimitsStartupAt || Date.now();
+
+  function firstCodexPlusFiniteNumber(...values) {
+    for (const value of values) {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+    }
+    return null;
+  }
+
+  function normalizeCodexPlusRateLimitWindow(windowValue) {
+    if (!windowValue || typeof windowValue !== "object") return null;
+    const usedPercent = firstCodexPlusFiniteNumber(windowValue.usedPercent, windowValue.used_percent);
+    const windowDurationMins = firstCodexPlusFiniteNumber(windowValue.windowDurationMins, windowValue.window_duration_mins);
+    const resetsAt = firstCodexPlusFiniteNumber(windowValue.resetsAt, windowValue.resets_at);
+    if (usedPercent == null && windowDurationMins == null && resetsAt == null) return null;
+    return {
+      ...windowValue,
+      usedPercent: usedPercent ?? undefined,
+      windowDurationMins: windowDurationMins ?? undefined,
+      resetsAt: resetsAt ?? undefined,
+    };
+  }
+
+  function mergeCodexPlusRateLimitWindow(previous, next) {
+    if (!next || typeof next !== "object") return previous || null;
+    return {
+      ...(previous || {}),
+      ...next,
+    };
+  }
+
+  function mergeCodexPlusRateLimitSnapshot(previous, next) {
+    if (!next || typeof next !== "object") return previous || null;
+    return {
+      ...(previous || {}),
+      ...next,
+      primary: mergeCodexPlusRateLimitWindow(previous && previous.primary, next.primary),
+      secondary: mergeCodexPlusRateLimitWindow(previous && previous.secondary, next.secondary),
+    };
+  }
+
+  function chooseCodexPlusRateLimitSnapshot(payload) {
+    if (!payload || typeof payload !== "object") return null;
+
+    const directPrimary = normalizeCodexPlusRateLimitWindow(payload.primary);
+    const directSecondary = normalizeCodexPlusRateLimitWindow(payload.secondary);
+    if (directPrimary || directSecondary) {
+      return {
+        ...(payload || {}),
+        primary: directPrimary,
+        secondary: directSecondary,
+      };
+    }
+
+    const byLimitId = payload.rateLimitsByLimitId || payload.rate_limits_by_limit_id;
+    if (byLimitId && typeof byLimitId === "object") {
+      const preferred =
+        byLimitId.codex ||
+        byLimitId.default ||
+        Object.values(byLimitId).find((value) =>
+          value && /codex/i.test(String(value.limitId || value.limit_id || value.limitName || value.limit_name || ""))
+        ) ||
+        Object.values(byLimitId).find(Boolean);
+      if (preferred) return chooseCodexPlusRateLimitSnapshot(preferred);
+    }
+
+    const rateLimit = payload.rate_limit || payload.rateLimit;
+    if (rateLimit && typeof rateLimit === "object") {
+      const primary = normalizeCodexPlusRateLimitWindow(rateLimit.primary || rateLimit.primary_window || rateLimit.primaryWindow);
+      const secondary = normalizeCodexPlusRateLimitWindow(rateLimit.secondary || rateLimit.secondary_window || rateLimit.secondaryWindow);
+      if (primary || secondary) {
+        return {
+          primary,
+          secondary,
+          limitName: payload.rate_limit_name || payload.rateLimitName || payload.limit_name || payload.limitName || null,
+        };
+      }
+    }
+
+    const additionalRateLimits = payload.additional_rate_limits || payload.additionalRateLimits;
+    if (Array.isArray(additionalRateLimits)) {
+      const preferredAdditional =
+        additionalRateLimits.find((value) => /codex/i.test(String(value?.limit_name || value?.limitName || ""))) ||
+        additionalRateLimits.find((value) => value && (value.rate_limit || value.rateLimit)) ||
+        null;
+      if (preferredAdditional) {
+        const chosen = chooseCodexPlusRateLimitSnapshot(preferredAdditional);
+        if (chosen) return chosen;
+      }
+    }
+
+    const nested = payload.rateLimits || payload.rate_limits || payload.snapshot || payload.params || payload.result;
+    if (nested && nested !== payload) return chooseCodexPlusRateLimitSnapshot(nested);
+    return null;
+  }
+
+  function findCodexPlusRateLimitSnapshot(value, depth = 5, seen = new WeakSet()) {
+    if (!value || typeof value !== "object" || depth < 0) return null;
+    if (seen.has(value)) return null;
+    seen.add(value);
+
+    const direct = chooseCodexPlusRateLimitSnapshot(value);
+    if (direct) return direct;
+
+    if (Array.isArray(value)) {
+      for (const entry of value.slice(0, 40)) {
+        const found = findCodexPlusRateLimitSnapshot(entry, depth - 1, seen);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    const keys = Object.keys(value).slice(0, 60);
+    for (const key of keys) {
+      if (!/account|rate|limit|usage|quota|window|primary|secondary|plan|credit|result|params/i.test(key)) continue;
+      const found = findCodexPlusRateLimitSnapshot(value[key], depth - 1, seen);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function acceptCodexPlusRateLimitSnapshot(snapshot, source) {
+    const chosen = chooseCodexPlusRateLimitSnapshot(snapshot) || findCodexPlusRateLimitSnapshot(snapshot);
+    if (!chosen) return false;
+    setCodexPlusAccountRateLimitsState({
+      status: "ok",
+      snapshot: mergeCodexPlusRateLimitSnapshot(window.__codexPlusAccountRateLimits?.snapshot, chosen),
+      updatedAt: Date.now(),
+      source,
+      error: "",
+    });
+    return true;
+  }
+
+  function setCodexPlusAccountRateLimitsState(next) {
+    const current = window.__codexPlusAccountRateLimits || {};
+    window.__codexPlusAccountRateLimits = {
+      ...current,
+      ...next,
+    };
+    window.dispatchEvent(new CustomEvent("codex-plus-account-rate-limits", {
+      detail: window.__codexPlusAccountRateLimits,
+    }));
+  }
+
+  function inspectCodexPlusAccountRateLimitPayload(payload, source) {
+    if (!payload) return false;
+    if (typeof payload === "string") {
+      try {
+        return inspectCodexPlusAccountRateLimitPayload(JSON.parse(payload), source);
+      } catch (_) {
+        return false;
+      }
+    }
+    if (typeof payload !== "object") return false;
+
+    if (payload.method === "account/rateLimits/updated") {
+      return acceptCodexPlusRateLimitSnapshot(payload.params || payload.result || payload, `${source}:rateLimitsUpdated`);
+    }
+    if (payload.method === "account/updated") {
+      return acceptCodexPlusRateLimitSnapshot(payload.params || payload.result || payload, `${source}:accountUpdated`);
+    }
+    if (payload.id && (payload.result || payload.error == null)) {
+      return acceptCodexPlusRateLimitSnapshot(payload.result || payload, `${source}:rpcResult`);
+    }
+    return acceptCodexPlusRateLimitSnapshot(payload, source);
+  }
+
+  function codexPlusStartupWindowActive() {
+    return Date.now() - (window.__codexPlusAccountRateLimitsStartupAt || 0) < 20000;
+  }
+
+  function isCodexPlusQueryClient(value) {
+    return !!(
+      value &&
+      typeof value === "object" &&
+      typeof value.getQueryData === "function" &&
+      typeof value.getQueryCache === "function"
+    );
+  }
+
+  function findCodexPlusQueryClientInValue(value, depth, seen) {
+    if (!value || (typeof value !== "object" && typeof value !== "function") || depth < 0) return null;
+    if (seen.has(value)) return null;
+    seen.add(value);
+
+    if (isCodexPlusQueryClient(value)) return value;
+
+    for (const key of ["queryClient", "current", "node", "value", "store", "memoizedState", "baseState", "query"]) {
+      let child;
+      try {
+        child = value[key];
+      } catch (_) {
+        continue;
+      }
+      const queryClient = findCodexPlusQueryClientInValue(child, depth - 1, seen);
+      if (queryClient) return queryClient;
+    }
+    return null;
+  }
+
+  function findCodexPlusQueryClientInFiber(fiber) {
+    let cursor = fiber;
+    while (cursor && typeof cursor === "object") {
+      let hook = cursor.memoizedState;
+      let index = 0;
+      while (hook && index < 40) {
+        const queryClient = findCodexPlusQueryClientInValue(hook.memoizedState, 6, new WeakSet());
+        if (queryClient) return queryClient;
+        hook = hook.next;
+        index += 1;
+      }
+      cursor = cursor.return;
+    }
+    return null;
+  }
+
+  function findCodexPlusQueryClient() {
+    if (isCodexPlusQueryClient(window.__codexPlusRateLimitQueryClient)) {
+      return window.__codexPlusRateLimitQueryClient;
+    }
+
+    const now = Date.now();
+    const minIntervalMs = codexPlusStartupWindowActive() ? 120 : 2000;
+    if (now - (window.__codexPlusRateLimitQueryClientLookupAt || 0) < minIntervalMs) return null;
+    window.__codexPlusRateLimitQueryClientLookupAt = now;
+
+    const root = document.getElementById("root");
+    const current = document.querySelector(`[aria-current="page"]`);
+    const activeThread = document.querySelector(`[data-app-action-sidebar-thread-active="true"]`);
+    const nodes = [
+      root,
+      current,
+      activeThread,
+      document.body,
+      document.documentElement,
+      ...(root ? Array.from(root.querySelectorAll("[data-app-action-sidebar-thread-id], main, article")).slice(0, 180) : []),
+    ].filter(Boolean);
+
+    for (const node of nodes) {
+      for (const key of reactFiberKeys(node)) {
+        let value;
+        try {
+          value = node[key];
+        } catch (_) {
+          continue;
+        }
+
+        const queryClient = findCodexPlusQueryClientInFiber(value);
+        if (queryClient) {
+          window.__codexPlusRateLimitQueryClient = queryClient;
+          return queryClient;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function acceptCodexPlusRateLimitSnapshotFromQueryCache(source) {
+    const queryClient = findCodexPlusQueryClient();
+    if (!queryClient) return false;
+
+    let snapshot = null;
+    try {
+      snapshot = queryClient.getQueryData(["rate-limit-status"]);
+    } catch (_) {
+      snapshot = null;
+    }
+
+    if (!snapshot) {
+      try {
+        const queryCache = queryClient.getQueryCache();
+        const queries = queryCache && typeof queryCache.getAll === "function" ? queryCache.getAll() : [];
+        for (const query of queries) {
+          const queryKey = query && query.queryKey;
+          const data = query && query.state && query.state.data;
+          if (Array.isArray(queryKey) && queryKey[0] === "rate-limit-status" && data) {
+            snapshot = data;
+            break;
+          }
+        }
+      } catch (_) {
+        snapshot = null;
+      }
+    }
+
+    if (!snapshot) return false;
+    return acceptCodexPlusRateLimitSnapshot(snapshot, source);
+  }
+
+  function observeCodexPlusAccountRateLimitWebSocket(socket, url) {
+    if (!socket || window.__codexPlusObservedAccountRateLimitSockets?.has(socket)) return;
+    window.__codexPlusObservedAccountRateLimitSockets = window.__codexPlusObservedAccountRateLimitSockets || new WeakSet();
+    window.__codexPlusObservedAccountRateLimitSockets.add(socket);
+    const source = `renderer-websocket:${String(url || socket.url || "").slice(0, 160)}`;
+
+    socket.addEventListener("message", (event) => {
+      const data = event?.data;
+      if (typeof data === "string") {
+        inspectCodexPlusAccountRateLimitPayload(data, source);
+        return;
+      }
+      if (data instanceof Blob && data.size <= 512 * 1024) {
+        data.text().then((text) => {
+          inspectCodexPlusAccountRateLimitPayload(text, source);
+        }).catch(() => {});
+      }
+    });
+  }
+
+  function installCodexPlusAccountRateLimitSocketCapture() {
+    if (window.__codexPlusAccountRateLimitSocketCaptureInstalled) return;
+    const NativeWebSocket = window.__codexPlusNativeWebSocket || window.WebSocket;
+    if (typeof NativeWebSocket !== "function") return;
+    window.__codexPlusAccountRateLimitSocketCaptureInstalled = true;
+    window.__codexPlusNativeWebSocket = NativeWebSocket;
+
+    function CodexPlusObservedWebSocket(...args) {
+      const socket = new NativeWebSocket(...args);
+      observeCodexPlusAccountRateLimitWebSocket(socket, args[0] && (args[0].url || args[0].href || args[0]));
+      return socket;
+    }
+
+    Object.setPrototypeOf(CodexPlusObservedWebSocket, NativeWebSocket);
+    CodexPlusObservedWebSocket.prototype = NativeWebSocket.prototype;
+    for (const key of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"]) {
+      if (Object.prototype.hasOwnProperty.call(NativeWebSocket, key)) {
+        Object.defineProperty(CodexPlusObservedWebSocket, key, {
+          configurable: true,
+          enumerable: true,
+          writable: false,
+          value: NativeWebSocket[key],
+        });
+      }
+    }
+    window.WebSocket = CodexPlusObservedWebSocket;
+  }
+
+  function installCodexPlusAccountRateLimitFetchCapture() {
+    if (window.__codexPlusAccountRateLimitFetchCaptureInstalled) return;
+    const nativeFetch = window.__codexPlusNativeFetch || window.fetch;
+    if (typeof nativeFetch !== "function") return;
+    window.__codexPlusAccountRateLimitFetchCaptureInstalled = true;
+    window.__codexPlusNativeFetch = nativeFetch;
+
+    window.fetch = function codexPlusObservedFetch(...args) {
+      return nativeFetch.apply(this, args).then((response) => {
+        try {
+          const contentType = response?.headers?.get?.("content-type") || "";
+          const url = String(args[0]?.url || args[0]?.href || args[0] || response?.url || "");
+          if (!/json|text/i.test(contentType) && !/account|rate|limit|profile|session|me/i.test(url)) {
+            return response;
+          }
+          response.clone().text().then((text) => {
+            if (text && text.length <= 512 * 1024) {
+              inspectCodexPlusAccountRateLimitPayload(text, `renderer-fetch:${url.slice(0, 160)}`);
+            }
+          }).catch(() => {});
+        } catch (_) {}
+        return response;
+      });
+    };
+  }
+
+  async function refreshCodexPlusAccountRateLimits(source = "renderer-inject") {
+    try {
+      sendCodexPlusDiagnostic("account_rate_limits_refresh_start", {
+        source,
+      });
+      const result = await window.__codexPlusAppServer.sendRequest("account/rateLimits/read");
+      setCodexPlusAccountRateLimitsState({
+        status: "ok",
+        snapshot: result || null,
+        updatedAt: Date.now(),
+        source,
+        error: "",
+      });
+      sendCodexPlusDiagnostic("account_rate_limits_refresh_ok", {
+        source,
+        resultType: result == null ? "nullish" : Array.isArray(result) ? "array" : typeof result,
+        resultKeys: result && typeof result === "object" ? Object.keys(result).slice(0, 12) : [],
+        hasRateLimits: !!(result && (result.rateLimits || result.rate_limits || result.rateLimitsByLimitId || result.rate_limits_by_limit_id)),
+      });
+      return result;
+    } catch (error) {
+      setCodexPlusAccountRateLimitsState({
+        status: "failed",
+        updatedAt: Date.now(),
+        source,
+        error: error?.message || String(error),
+      });
+      throw error;
+    }
+  }
+
+  function ensureCodexPlusAccountRateLimitsMonitor() {
+    if (window.__codexPlusAccountRateLimitsMonitorInstalled) return;
+    window.__codexPlusAccountRateLimitsMonitorInstalled = true;
+    sendCodexPlusDiagnostic("account_rate_limits_monitor_installed", {});
+
+    const refresh = () => {
+      refreshCodexPlusAccountRateLimits("renderer-inject").catch((error) => {
+        sendCodexPlusDiagnostic("account_rate_limits_refresh_failed", {
+          errorName: error?.name || "",
+          errorMessage: error?.message || String(error),
+        });
+      });
+    };
+
+    window.__codexPlusAppServer.refreshAccountRateLimits = refreshCodexPlusAccountRateLimits;
+    acceptCodexPlusRateLimitSnapshotFromQueryCache("renderer-query-cache:init");
+    const startupTick = () => {
+      const accepted = acceptCodexPlusRateLimitSnapshotFromQueryCache("renderer-query-cache:startup");
+      if (accepted) return;
+      if (!codexPlusStartupWindowActive()) return;
+      window.setTimeout(startupTick, 250);
+    };
+    window.setTimeout(startupTick, 60);
+    window.setTimeout(startupTick, 250);
+    window.setTimeout(startupTick, 800);
+    refresh();
+    window.setInterval(refresh, 60 * 1000);
+    window.setInterval(() => {
+      acceptCodexPlusRateLimitSnapshotFromQueryCache("renderer-query-cache:interval");
+    }, 5000);
+  }
+
+  installCodexPlusAccountRateLimitSocketCapture();
+  installCodexPlusAccountRateLimitFetchCapture();
+  ensureCodexPlusAccountRateLimitsMonitor();
+
   async function codexSettingStorageModule() {
     const module = await loadCodexAppModule("setting-storage-");
     if (typeof module.n !== "function" || typeof module.s !== "function") {
@@ -4291,8 +4829,25 @@
     if (client.__codexPlusModelRequestPatch === codexAppServerModelRequestPatchVersion) return true;
     const originalSendRequest = client.__codexPlusModelOriginalSendRequest || client.sendRequest.bind(client);
     client.__codexPlusModelOriginalSendRequest = originalSendRequest;
+    window.__codexPlusVerifiedAppServerRequestClient = client;
+    window.setTimeout(() => {
+      try {
+        window.__codexPlusAppServer?.refreshAccountRateLimits?.("verified-client-ready");
+      } catch (_) {}
+    }, 0);
     client.sendRequest = async function codexPlusModelPatchedSendRequest(method, params, options) {
       const result = await originalSendRequest(method, params, options);
+      if (
+        method !== "account/rateLimits/read" &&
+        !window.__codexPlusAccountRateLimitsPostSuccessTriggered
+      ) {
+        window.__codexPlusAccountRateLimitsPostSuccessTriggered = true;
+        window.setTimeout(() => {
+          try {
+            window.__codexPlusAppServer?.refreshAccountRateLimits?.("post-app-server-success");
+          } catch (_) {}
+        }, 0);
+      }
       if (!codexPlusModelUnlockEnabled()) return result;
       if (!codexPlusModelNames().length) await loadCodexModelCatalog();
       return patchAppServerModelResult(appServerModelRequestMethod(String(method || ""), params), result);

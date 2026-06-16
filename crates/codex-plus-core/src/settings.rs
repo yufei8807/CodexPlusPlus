@@ -147,6 +147,12 @@ pub struct BackendSettings {
     pub codex_app_path: String,
     #[serde(rename = "codexExtraArgs", default)]
     pub codex_extra_args: Vec<String>,
+    #[serde(rename = "launchProxyEnabled", default)]
+    pub launch_proxy_enabled: bool,
+    #[serde(rename = "launchProxyUrl", default)]
+    pub launch_proxy_url: String,
+    #[serde(rename = "launchNoProxy", default)]
+    pub launch_no_proxy: String,
     #[serde(rename = "providerSyncEnabled", default)]
     pub provider_sync_enabled: bool,
     #[serde(rename = "providerSyncSavedProviders", default)]
@@ -242,6 +248,9 @@ impl Default for BackendSettings {
         Self {
             codex_app_path: String::new(),
             codex_extra_args: Vec::new(),
+            launch_proxy_enabled: false,
+            launch_proxy_url: String::new(),
+            launch_no_proxy: "localhost,127.0.0.1,::1".to_string(),
             provider_sync_enabled: false,
             provider_sync_saved_providers: Vec::new(),
             provider_sync_manual_providers: Vec::new(),
@@ -779,6 +788,8 @@ fn settings_to_object(settings: &BackendSettings) -> Map<String, Value> {
 }
 
 fn normalize_settings_config_sections(mut settings: BackendSettings) -> BackendSettings {
+    settings.launch_proxy_url = settings.launch_proxy_url.trim().to_string();
+    settings.launch_no_proxy = settings.launch_no_proxy.trim().to_string();
     let (common, extracted_context) =
         split_context_config_sections(&settings.relay_common_config_contents);
     let context = join_config_sections(&[

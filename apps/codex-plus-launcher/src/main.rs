@@ -171,7 +171,12 @@ async fn activate_existing_codex_app(options: &LaunchOptions) -> anyhow::Result<
         let mut launch_error = None;
         if should_launch {
             match hooks
-                .launch_codex(&app_dir, options.debug_port, &settings.codex_extra_args)
+                .launch_codex(
+                    &app_dir,
+                    options.debug_port,
+                    &settings,
+                    &settings.codex_extra_args,
+                )
                 .await
             {
                 Ok(_) => {
@@ -360,10 +365,11 @@ impl LaunchHooks for LauncherHooks {
         &self,
         app_dir: &Path,
         debug_port: u16,
+        settings: &codex_plus_core::settings::BackendSettings,
         extra_args: &[String],
     ) -> anyhow::Result<codex_plus_core::launcher::CodexLaunch> {
         self.core
-            .launch_codex(app_dir, debug_port, extra_args)
+            .launch_codex(app_dir, debug_port, settings, extra_args)
             .await
     }
 
