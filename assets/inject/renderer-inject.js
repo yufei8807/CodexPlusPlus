@@ -9,7 +9,6 @@
   const moreButtonClass = "codex-session-more-button";
   const moreMenuClass = "codex-session-more-menu";
   const actionTooltipClass = "codex-session-action-tooltip";
-  const threadIdBadgeClass = "codex-thread-id-badge";
   const timelineClass = "codex-conversation-timeline";
   const timelineTrackClass = "codex-conversation-timeline-track";
   const timelineMarkerClass = "codex-conversation-timeline-marker";
@@ -41,7 +40,7 @@
   const chatsSortRefreshIntervalMs = 1500;
   const chatsSortDbRefreshIntervalMs = 5000;
   const styleId = "codex-delete-style";
-  const codexDeleteStyleVersion = "14";
+  const codexDeleteStyleVersion = "13";
   const codexPlusMenuId = "codex-plus-menu";
   const codexPlusMenuFloatingClass = "codex-plus-menu-floating";
   const codexDeleteVersion = "7";
@@ -53,7 +52,6 @@
   const codexConversationTimelineVersion = "2";
   const codexConversationViewVersion = "1";
   const codexThreadScrollVersion = "1";
-  const codexThreadIdBadgeVersion = "1";
   const codexThreadServiceTierVersion = "1";
   const codexServiceTierBadgeClass = "codex-service-tier-badge";
   const codexServiceTierBadgeVersion = "3";
@@ -167,8 +165,6 @@
     pluginNavButton: 'nav[role="navigation"] button.h-token-nav-row.w-full',
     pluginSvgPath: 'svg path[d^="M7.94562 14.0277"]',
   };
-  const headerContextButtonClass = "border-token-border user-select-none no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-lg border-token-border text-token-button-tertiary-foreground bg-token-bg-fog enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border h-token-button-composer px-2 py-0 text-base leading-[18px]";
-  const headerIconTextButtonClass = "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-lg text-token-text-tertiary enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border-transparent h-token-button-composer px-2 py-0 text-base leading-[18px]";
 
   function installStyle() {
     const existingStyle = document.getElementById(styleId);
@@ -255,30 +251,6 @@
         width: 16px;
         text-align: center;
       }
-      .${threadIdBadgeClass} {
-        flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
-        max-width: 152px;
-        margin-right: 8px;
-        color: var(--text-secondary, var(--token-text-secondary, rgba(142,142,160,.95)));
-        font: 11px/1.1 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-        letter-spacing: .01em;
-        opacity: .9;
-        white-space: nowrap;
-        user-select: text;
-      }
-      ${selectors.sidebarThread} [data-codex-thread-id-badge-wrap="true"] {
-        display: inline-flex;
-        align-items: center;
-        min-width: 0;
-        max-width: 100%;
-      }
-      ${selectors.sidebarThread} [data-codex-thread-id-badge-wrap="true"] ${selectors.threadTitle},
-      ${selectors.sidebarThread} [data-codex-thread-id-badge-wrap="true"] .truncate.select-none,
-      ${selectors.sidebarThread} [data-codex-thread-id-badge-wrap="true"] .truncate.text-base {
-        min-width: 0;
-      }
       .codex-archive-row-button {
         border: 1px solid #ef4444;
         border-radius: 7px;
@@ -355,6 +327,14 @@
         opacity: 1;
         pointer-events: auto;
         z-index: 2147483201;
+      }
+      [data-codex-delete-row="true"]:hover [data-thread-title] {
+        display: block;
+        max-width: var(--codex-session-title-max-width, 100%);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       [data-codex-delete-row="true"].codex-archive-confirm-visible .${actionGroupClass} {
         right: max(66px, var(--codex-session-actions-right, 28px));
@@ -951,7 +931,7 @@
   }
 
   function defaultCodexPlusSettings() {
-    return { pluginEntryUnlock: true, pluginMarketplaceUnlock: true, forcePluginInstall: true, modelWhitelistUnlock: true, sessionDelete: true, markdownExport: true, projectMove: true, conversationTimeline: true, threadIdBadge: false, conversationView: false, conversationViewMaxWidth: conversationViewDefaultWidth, threadScrollRestore: true, zedRemoteOpen: true, upstreamWorktreeCreate: true, nativeMenuPlacement: true, serviceTierControls: false };
+    return { pluginEntryUnlock: true, pluginMarketplaceUnlock: true, forcePluginInstall: true, modelWhitelistUnlock: true, sessionDelete: true, markdownExport: true, projectMove: true, conversationTimeline: true, conversationView: false, conversationViewMaxWidth: conversationViewDefaultWidth, threadScrollRestore: true, zedRemoteOpen: true, upstreamWorktreeCreate: true, nativeMenuPlacement: true, serviceTierControls: false };
   }
 
   const codexPlusBackendSettingMap = {
@@ -963,7 +943,6 @@
     markdownExport: "codexAppMarkdownExport",
     projectMove: "codexAppProjectMove",
     conversationTimeline: "codexAppConversationTimeline",
-    threadIdBadge: "codexAppThreadIdBadge",
     conversationView: "codexAppConversationView",
     threadScrollRestore: "codexAppThreadScrollRestore",
     zedRemoteOpen: "codexAppZedRemoteOpen",
@@ -994,7 +973,6 @@
         markdownExport: false,
         projectMove: false,
         conversationTimeline: false,
-        threadIdBadge: false,
         conversationView: false,
         conversationViewMaxWidth: conversationViewDefaultWidth,
         threadScrollRestore: false,
@@ -1188,6 +1166,544 @@
     }
     return await codexServiceTierModulePromises.get(namePart);
   }
+
+  function unwrapAppServerRequestClient(candidate) {
+    if (!candidate || typeof candidate !== "object") return null;
+    if (typeof candidate.sendRequest === "function") return candidate;
+    if (typeof candidate.get === "function") {
+      try {
+        const resolved = candidate.get();
+        if (resolved && typeof resolved.sendRequest === "function") return resolved;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  async function listCodexAppServerRequestClients() {
+    const module = await loadCodexAppModule("app-server-manager-signals-");
+    const clients = [];
+    const seen = new Set();
+    for (const value of Object.values(module || {})) {
+      const client = unwrapAppServerRequestClient(value);
+      if (client && !seen.has(client)) {
+        seen.add(client);
+        clients.push(client);
+      }
+    }
+    return clients;
+  }
+
+  async function findCodexAppServerRequestClient() {
+    const clients = await listCodexAppServerRequestClients();
+    if (clients.length > 0) return clients[0];
+    throw new Error("Codex app-server request client unavailable");
+  }
+
+  function sendCodexMcpRequest(method, params, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      const id = `codex-plus-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const timer = window.setTimeout(() => {
+        window.removeEventListener("message", onMessage, true);
+        reject(new Error(`Timed out waiting for MCP response: ${method}`));
+      }, timeoutMs);
+
+      const onMessage = (event) => {
+        const data = event?.data;
+        if (!data || data.type !== "mcp-response") return;
+        const message = data.message || data.response;
+        if (!message || String(message.id) !== id) return;
+        window.clearTimeout(timer);
+        window.removeEventListener("message", onMessage, true);
+        if (message.error) {
+          reject(new Error(message.error.message || String(message.error)));
+          return;
+        }
+        resolve(message.result);
+      };
+
+      window.addEventListener("message", onMessage, true);
+      window.dispatchEvent(new CustomEvent("codex-message-from-view", {
+        detail: {
+          type: "mcp-request",
+          request: {
+            id,
+            method,
+            params,
+          },
+        },
+      }));
+    });
+  }
+
+  async function sendCodexAppServerRequest(method, params, options) {
+    if (method === "account/rateLimits/read") {
+      return await sendCodexMcpRequest(method, params);
+    }
+    const verifiedClient = window.__codexPlusVerifiedAppServerRequestClient;
+    if (verifiedClient && typeof verifiedClient.sendRequest === "function") {
+      const rawSendRequest = verifiedClient.__codexPlusModelOriginalSendRequest;
+      if (typeof rawSendRequest === "function") {
+        return await rawSendRequest(method, params, options);
+      }
+      return await verifiedClient.sendRequest(method, params, options);
+    }
+    const clients = await listCodexAppServerRequestClients();
+    let lastError = null;
+    for (const client of clients) {
+      try {
+        return await client.sendRequest(method, params, options);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) throw lastError;
+    throw new Error("Codex app-server request client unavailable");
+  }
+
+  window.__codexPlusAppServer = window.__codexPlusAppServer || {};
+  window.__codexPlusAppServer.loadModule = loadCodexAppModule;
+  window.__codexPlusAppServer.listRequestClients = listCodexAppServerRequestClients;
+  window.__codexPlusAppServer.findRequestClient = findCodexAppServerRequestClient;
+  window.__codexPlusAppServer.sendRequest = sendCodexAppServerRequest;
+  window.__codexPlusAccountRateLimits = window.__codexPlusAccountRateLimits || {
+    status: "idle",
+    snapshot: null,
+    updatedAt: 0,
+    source: "",
+    error: "",
+  };
+  window.__codexPlusAccountRateLimitsStartupAt = window.__codexPlusAccountRateLimitsStartupAt || Date.now();
+
+  function firstCodexPlusFiniteNumber(...values) {
+    for (const value of values) {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+    }
+    return null;
+  }
+
+  function normalizeCodexPlusRateLimitWindow(windowValue) {
+    if (!windowValue || typeof windowValue !== "object") return null;
+    const usedPercent = firstCodexPlusFiniteNumber(windowValue.usedPercent, windowValue.used_percent);
+    const windowDurationMins = firstCodexPlusFiniteNumber(windowValue.windowDurationMins, windowValue.window_duration_mins);
+    const resetsAt = firstCodexPlusFiniteNumber(windowValue.resetsAt, windowValue.resets_at);
+    if (usedPercent == null && windowDurationMins == null && resetsAt == null) return null;
+    return {
+      ...windowValue,
+      usedPercent: usedPercent ?? undefined,
+      windowDurationMins: windowDurationMins ?? undefined,
+      resetsAt: resetsAt ?? undefined,
+    };
+  }
+
+  function mergeCodexPlusRateLimitWindow(previous, next) {
+    if (!next || typeof next !== "object") return previous || null;
+    return {
+      ...(previous || {}),
+      ...next,
+    };
+  }
+
+  function mergeCodexPlusRateLimitSnapshot(previous, next) {
+    if (!next || typeof next !== "object") return previous || null;
+    return {
+      ...(previous || {}),
+      ...next,
+      primary: mergeCodexPlusRateLimitWindow(previous && previous.primary, next.primary),
+      secondary: mergeCodexPlusRateLimitWindow(previous && previous.secondary, next.secondary),
+    };
+  }
+
+  function chooseCodexPlusRateLimitSnapshot(payload) {
+    if (!payload || typeof payload !== "object") return null;
+
+    const directPrimary = normalizeCodexPlusRateLimitWindow(payload.primary);
+    const directSecondary = normalizeCodexPlusRateLimitWindow(payload.secondary);
+    if (directPrimary || directSecondary) {
+      return {
+        ...(payload || {}),
+        primary: directPrimary,
+        secondary: directSecondary,
+      };
+    }
+
+    const byLimitId = payload.rateLimitsByLimitId || payload.rate_limits_by_limit_id;
+    if (byLimitId && typeof byLimitId === "object") {
+      const preferred =
+        byLimitId.codex ||
+        byLimitId.default ||
+        Object.values(byLimitId).find((value) =>
+          value && /codex/i.test(String(value.limitId || value.limit_id || value.limitName || value.limit_name || ""))
+        ) ||
+        Object.values(byLimitId).find(Boolean);
+      if (preferred) return chooseCodexPlusRateLimitSnapshot(preferred);
+    }
+
+    const rateLimit = payload.rate_limit || payload.rateLimit;
+    if (rateLimit && typeof rateLimit === "object") {
+      const primary = normalizeCodexPlusRateLimitWindow(rateLimit.primary || rateLimit.primary_window || rateLimit.primaryWindow);
+      const secondary = normalizeCodexPlusRateLimitWindow(rateLimit.secondary || rateLimit.secondary_window || rateLimit.secondaryWindow);
+      if (primary || secondary) {
+        return {
+          primary,
+          secondary,
+          limitName: payload.rate_limit_name || payload.rateLimitName || payload.limit_name || payload.limitName || null,
+        };
+      }
+    }
+
+    const additionalRateLimits = payload.additional_rate_limits || payload.additionalRateLimits;
+    if (Array.isArray(additionalRateLimits)) {
+      const preferredAdditional =
+        additionalRateLimits.find((value) => /codex/i.test(String(value?.limit_name || value?.limitName || ""))) ||
+        additionalRateLimits.find((value) => value && (value.rate_limit || value.rateLimit)) ||
+        null;
+      if (preferredAdditional) {
+        const chosen = chooseCodexPlusRateLimitSnapshot(preferredAdditional);
+        if (chosen) return chosen;
+      }
+    }
+
+    const nested = payload.rateLimits || payload.rate_limits || payload.snapshot || payload.params || payload.result;
+    if (nested && nested !== payload) return chooseCodexPlusRateLimitSnapshot(nested);
+    return null;
+  }
+
+  function findCodexPlusRateLimitSnapshot(value, depth = 5, seen = new WeakSet()) {
+    if (!value || typeof value !== "object" || depth < 0) return null;
+    if (seen.has(value)) return null;
+    seen.add(value);
+
+    const direct = chooseCodexPlusRateLimitSnapshot(value);
+    if (direct) return direct;
+
+    if (Array.isArray(value)) {
+      for (const entry of value.slice(0, 40)) {
+        const found = findCodexPlusRateLimitSnapshot(entry, depth - 1, seen);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    const keys = Object.keys(value).slice(0, 60);
+    for (const key of keys) {
+      if (!/account|rate|limit|usage|quota|window|primary|secondary|plan|credit|result|params/i.test(key)) continue;
+      const found = findCodexPlusRateLimitSnapshot(value[key], depth - 1, seen);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function acceptCodexPlusRateLimitSnapshot(snapshot, source) {
+    const chosen = chooseCodexPlusRateLimitSnapshot(snapshot) || findCodexPlusRateLimitSnapshot(snapshot);
+    if (!chosen) return false;
+    setCodexPlusAccountRateLimitsState({
+      status: "ok",
+      snapshot: mergeCodexPlusRateLimitSnapshot(window.__codexPlusAccountRateLimits?.snapshot, chosen),
+      updatedAt: Date.now(),
+      source,
+      error: "",
+    });
+    return true;
+  }
+
+  function setCodexPlusAccountRateLimitsState(next) {
+    const current = window.__codexPlusAccountRateLimits || {};
+    window.__codexPlusAccountRateLimits = {
+      ...current,
+      ...next,
+    };
+    window.dispatchEvent(new CustomEvent("codex-plus-account-rate-limits", {
+      detail: window.__codexPlusAccountRateLimits,
+    }));
+  }
+
+  function inspectCodexPlusAccountRateLimitPayload(payload, source) {
+    if (!payload) return false;
+    if (typeof payload === "string") {
+      try {
+        return inspectCodexPlusAccountRateLimitPayload(JSON.parse(payload), source);
+      } catch (_) {
+        return false;
+      }
+    }
+    if (typeof payload !== "object") return false;
+
+    if (payload.method === "account/rateLimits/updated") {
+      return acceptCodexPlusRateLimitSnapshot(payload.params || payload.result || payload, `${source}:rateLimitsUpdated`);
+    }
+    if (payload.method === "account/updated") {
+      return acceptCodexPlusRateLimitSnapshot(payload.params || payload.result || payload, `${source}:accountUpdated`);
+    }
+    if (payload.id && (payload.result || payload.error == null)) {
+      return acceptCodexPlusRateLimitSnapshot(payload.result || payload, `${source}:rpcResult`);
+    }
+    return acceptCodexPlusRateLimitSnapshot(payload, source);
+  }
+
+  function codexPlusStartupWindowActive() {
+    return Date.now() - (window.__codexPlusAccountRateLimitsStartupAt || 0) < 20000;
+  }
+
+  function isCodexPlusQueryClient(value) {
+    return !!(
+      value &&
+      typeof value === "object" &&
+      typeof value.getQueryData === "function" &&
+      typeof value.getQueryCache === "function"
+    );
+  }
+
+  function findCodexPlusQueryClientInValue(value, depth, seen) {
+    if (!value || (typeof value !== "object" && typeof value !== "function") || depth < 0) return null;
+    if (seen.has(value)) return null;
+    seen.add(value);
+
+    if (isCodexPlusQueryClient(value)) return value;
+
+    for (const key of ["queryClient", "current", "node", "value", "store", "memoizedState", "baseState", "query"]) {
+      let child;
+      try {
+        child = value[key];
+      } catch (_) {
+        continue;
+      }
+      const queryClient = findCodexPlusQueryClientInValue(child, depth - 1, seen);
+      if (queryClient) return queryClient;
+    }
+    return null;
+  }
+
+  function findCodexPlusQueryClientInFiber(fiber) {
+    let cursor = fiber;
+    while (cursor && typeof cursor === "object") {
+      let hook = cursor.memoizedState;
+      let index = 0;
+      while (hook && index < 40) {
+        const queryClient = findCodexPlusQueryClientInValue(hook.memoizedState, 6, new WeakSet());
+        if (queryClient) return queryClient;
+        hook = hook.next;
+        index += 1;
+      }
+      cursor = cursor.return;
+    }
+    return null;
+  }
+
+  function findCodexPlusQueryClient() {
+    if (isCodexPlusQueryClient(window.__codexPlusRateLimitQueryClient)) {
+      return window.__codexPlusRateLimitQueryClient;
+    }
+
+    const now = Date.now();
+    const minIntervalMs = codexPlusStartupWindowActive() ? 120 : 2000;
+    if (now - (window.__codexPlusRateLimitQueryClientLookupAt || 0) < minIntervalMs) return null;
+    window.__codexPlusRateLimitQueryClientLookupAt = now;
+
+    const root = document.getElementById("root");
+    const current = document.querySelector(`[aria-current="page"]`);
+    const activeThread = document.querySelector(`[data-app-action-sidebar-thread-active="true"]`);
+    const nodes = [
+      root,
+      current,
+      activeThread,
+      document.body,
+      document.documentElement,
+      ...(root ? Array.from(root.querySelectorAll("[data-app-action-sidebar-thread-id], main, article")).slice(0, 180) : []),
+    ].filter(Boolean);
+
+    for (const node of nodes) {
+      for (const key of reactFiberKeys(node)) {
+        let value;
+        try {
+          value = node[key];
+        } catch (_) {
+          continue;
+        }
+
+        const queryClient = findCodexPlusQueryClientInFiber(value);
+        if (queryClient) {
+          window.__codexPlusRateLimitQueryClient = queryClient;
+          return queryClient;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function acceptCodexPlusRateLimitSnapshotFromQueryCache(source) {
+    const queryClient = findCodexPlusQueryClient();
+    if (!queryClient) return false;
+
+    let snapshot = null;
+    try {
+      snapshot = queryClient.getQueryData(["rate-limit-status"]);
+    } catch (_) {
+      snapshot = null;
+    }
+
+    if (!snapshot) {
+      try {
+        const queryCache = queryClient.getQueryCache();
+        const queries = queryCache && typeof queryCache.getAll === "function" ? queryCache.getAll() : [];
+        for (const query of queries) {
+          const queryKey = query && query.queryKey;
+          const data = query && query.state && query.state.data;
+          if (Array.isArray(queryKey) && queryKey[0] === "rate-limit-status" && data) {
+            snapshot = data;
+            break;
+          }
+        }
+      } catch (_) {
+        snapshot = null;
+      }
+    }
+
+    if (!snapshot) return false;
+    return acceptCodexPlusRateLimitSnapshot(snapshot, source);
+  }
+
+  function observeCodexPlusAccountRateLimitWebSocket(socket, url) {
+    if (!socket || window.__codexPlusObservedAccountRateLimitSockets?.has(socket)) return;
+    window.__codexPlusObservedAccountRateLimitSockets = window.__codexPlusObservedAccountRateLimitSockets || new WeakSet();
+    window.__codexPlusObservedAccountRateLimitSockets.add(socket);
+    const source = `renderer-websocket:${String(url || socket.url || "").slice(0, 160)}`;
+
+    socket.addEventListener("message", (event) => {
+      const data = event?.data;
+      if (typeof data === "string") {
+        inspectCodexPlusAccountRateLimitPayload(data, source);
+        return;
+      }
+      if (data instanceof Blob && data.size <= 512 * 1024) {
+        data.text().then((text) => {
+          inspectCodexPlusAccountRateLimitPayload(text, source);
+        }).catch(() => {});
+      }
+    });
+  }
+
+  function installCodexPlusAccountRateLimitSocketCapture() {
+    if (window.__codexPlusAccountRateLimitSocketCaptureInstalled) return;
+    const NativeWebSocket = window.__codexPlusNativeWebSocket || window.WebSocket;
+    if (typeof NativeWebSocket !== "function") return;
+    window.__codexPlusAccountRateLimitSocketCaptureInstalled = true;
+    window.__codexPlusNativeWebSocket = NativeWebSocket;
+
+    function CodexPlusObservedWebSocket(...args) {
+      const socket = new NativeWebSocket(...args);
+      observeCodexPlusAccountRateLimitWebSocket(socket, args[0] && (args[0].url || args[0].href || args[0]));
+      return socket;
+    }
+
+    Object.setPrototypeOf(CodexPlusObservedWebSocket, NativeWebSocket);
+    CodexPlusObservedWebSocket.prototype = NativeWebSocket.prototype;
+    for (const key of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"]) {
+      if (Object.prototype.hasOwnProperty.call(NativeWebSocket, key)) {
+        Object.defineProperty(CodexPlusObservedWebSocket, key, {
+          configurable: true,
+          enumerable: true,
+          writable: false,
+          value: NativeWebSocket[key],
+        });
+      }
+    }
+    window.WebSocket = CodexPlusObservedWebSocket;
+  }
+
+  function installCodexPlusAccountRateLimitFetchCapture() {
+    if (window.__codexPlusAccountRateLimitFetchCaptureInstalled) return;
+    const nativeFetch = window.__codexPlusNativeFetch || window.fetch;
+    if (typeof nativeFetch !== "function") return;
+    window.__codexPlusAccountRateLimitFetchCaptureInstalled = true;
+    window.__codexPlusNativeFetch = nativeFetch;
+
+    window.fetch = function codexPlusObservedFetch(...args) {
+      return nativeFetch.apply(this, args).then((response) => {
+        try {
+          const contentType = response?.headers?.get?.("content-type") || "";
+          const url = String(args[0]?.url || args[0]?.href || args[0] || response?.url || "");
+          if (!/json|text/i.test(contentType) && !/account|rate|limit|profile|session|me/i.test(url)) {
+            return response;
+          }
+          response.clone().text().then((text) => {
+            if (text && text.length <= 512 * 1024) {
+              inspectCodexPlusAccountRateLimitPayload(text, `renderer-fetch:${url.slice(0, 160)}`);
+            }
+          }).catch(() => {});
+        } catch (_) {}
+        return response;
+      });
+    };
+  }
+
+  async function refreshCodexPlusAccountRateLimits(source = "renderer-inject") {
+    try {
+      sendCodexPlusDiagnostic("account_rate_limits_refresh_start", {
+        source,
+      });
+      const result = await window.__codexPlusAppServer.sendRequest("account/rateLimits/read");
+      setCodexPlusAccountRateLimitsState({
+        status: "ok",
+        snapshot: result || null,
+        updatedAt: Date.now(),
+        source,
+        error: "",
+      });
+      sendCodexPlusDiagnostic("account_rate_limits_refresh_ok", {
+        source,
+        resultType: result == null ? "nullish" : Array.isArray(result) ? "array" : typeof result,
+        resultKeys: result && typeof result === "object" ? Object.keys(result).slice(0, 12) : [],
+        hasRateLimits: !!(result && (result.rateLimits || result.rate_limits || result.rateLimitsByLimitId || result.rate_limits_by_limit_id)),
+      });
+      return result;
+    } catch (error) {
+      setCodexPlusAccountRateLimitsState({
+        status: "failed",
+        updatedAt: Date.now(),
+        source,
+        error: error?.message || String(error),
+      });
+      throw error;
+    }
+  }
+
+  function ensureCodexPlusAccountRateLimitsMonitor() {
+    if (window.__codexPlusAccountRateLimitsMonitorInstalled) return;
+    window.__codexPlusAccountRateLimitsMonitorInstalled = true;
+    sendCodexPlusDiagnostic("account_rate_limits_monitor_installed", {});
+
+    const refresh = () => {
+      refreshCodexPlusAccountRateLimits("renderer-inject").catch((error) => {
+        sendCodexPlusDiagnostic("account_rate_limits_refresh_failed", {
+          errorName: error?.name || "",
+          errorMessage: error?.message || String(error),
+        });
+      });
+    };
+
+    window.__codexPlusAppServer.refreshAccountRateLimits = refreshCodexPlusAccountRateLimits;
+    acceptCodexPlusRateLimitSnapshotFromQueryCache("renderer-query-cache:init");
+    const startupTick = () => {
+      const accepted = acceptCodexPlusRateLimitSnapshotFromQueryCache("renderer-query-cache:startup");
+      if (accepted) return;
+      if (!codexPlusStartupWindowActive()) return;
+      window.setTimeout(startupTick, 250);
+    };
+    window.setTimeout(startupTick, 60);
+    window.setTimeout(startupTick, 250);
+    window.setTimeout(startupTick, 800);
+    refresh();
+    window.setInterval(refresh, 60 * 1000);
+    window.setInterval(() => {
+      acceptCodexPlusRateLimitSnapshotFromQueryCache("renderer-query-cache:interval");
+    }, 5000);
+  }
+
+  installCodexPlusAccountRateLimitSocketCapture();
+  installCodexPlusAccountRateLimitFetchCapture();
+  ensureCodexPlusAccountRateLimitsMonitor();
 
   async function codexSettingStorageModule() {
     const module = await loadCodexAppModule("setting-storage-");
@@ -1926,13 +2442,6 @@
 
   function renderBackendStatus() {
     const status = codexPlusBackendStatus.status || "failed";
-    if (codexPlusBackendStatus.version) {
-      codexPlusVersion = codexPlusBackendStatus.version;
-      document.querySelectorAll("[data-codex-plus-version]").forEach((node) => {
-        node.textContent = `Codex++ ${codexPlusVersion}`;
-      });
-      document.querySelectorAll(`#${codexPlusMenuId} button`).forEach(setCodexPlusTriggerLabel);
-    }
     const label = document.querySelector("[data-codex-backend-status]");
     if (label) {
       label.dataset.status = status;
@@ -2227,10 +2736,6 @@
               <button type="button" class="codex-plus-toggle" data-codex-plus-setting="conversationTimeline"><span></span></button>
             </div>
             <div class="codex-plus-row">
-              <div><div class="codex-plus-row-title">会话 ID 标识</div><div class="codex-plus-row-description">在侧边栏会话标题前显示短 ID 和 UUIDv7 创建时间，方便定位历史会话。</div></div>
-              <button type="button" class="codex-plus-toggle" data-codex-plus-setting="threadIdBadge"><span></span></button>
-            </div>
-            <div class="codex-plus-row">
               <div><div class="codex-plus-row-title">对话居中宽度</div><div class="codex-plus-row-description">开启后把主对话和输入框限制到固定最大宽度，适合大屏阅读。</div></div>
               <div class="codex-plus-width-control">
                 <input class="codex-plus-width-input" data-codex-plus-conversation-view-width="true" min="${conversationViewMinWidth}" max="${conversationViewMaxAllowedWidth}" step="10" type="number" value="${conversationViewWidth()}">
@@ -2455,39 +2960,17 @@
   function findNativeMenuInsertionPoint() {
     if (!codexPlusSettings().nativeMenuPlacement) return null;
     const header = document.querySelector(selectors.appHeader);
-    const isIconOnlyButton = (button) => String(button.className || "").includes("aspect-square");
-    const menuBar = Array.from(header?.querySelectorAll?.(selectors.nativeMenuBar) || [])
-      .find((node) => {
-        const rect = node.getBoundingClientRect();
-        return !node.closest(".invisible") && rect.width > 0 && rect.height > 0;
-      });
+    const menuBar = header?.querySelector(selectors.nativeMenuBar);
     if (menuBar) {
       const buttons = Array.from(menuBar.querySelectorAll("button")).filter((button) => !button.closest(`#${codexPlusMenuId}`));
-      if (buttons.length && buttons.every(isIconOnlyButton)) return null;
-      const openLocationButton = buttons.find((button) => /^(打开位置|Open location)$/i.test(button.getAttribute("aria-label") || ""));
-      const openLocationGroup = openLocationButton?.closest?.(".inline-flex.self-start.items-stretch.overflow-hidden.rounded-lg");
-      const openLocationIndex = buttons.indexOf(openLocationButton);
-      const nativeButtonClass = openLocationButton
-        ? buttons[openLocationIndex + 1]?.className || openLocationButton.className || ""
-        : buttons[buttons.length - 1]?.className || "";
-      if (openLocationGroup?.parentElement === menuBar) return { parent: menuBar, before: openLocationGroup, nativeButtonClass };
-      if (openLocationGroup?.parentElement?.parentElement === menuBar) return { parent: menuBar, before: openLocationGroup.parentElement, nativeButtonClass };
       return { parent: menuBar, before: buttons[buttons.length - 1]?.nextSibling || null, nativeButtonClass: buttons[buttons.length - 1]?.className || "" };
     }
     const contextSurface = header?.querySelector(selectors.headerContextMenuSurface);
     const buttons = Array.from(contextSurface?.querySelectorAll?.("button") || [])
       .filter((button) => !button.closest(`#${codexPlusMenuId}`) && button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().height > 0);
-    if (buttons.length && buttons.every(isIconOnlyButton)) return null;
     const nativeButton = buttons.find((button) => !button.parentElement?.classList?.contains("inline-flex")) || buttons[0];
     const parent = nativeButton?.parentElement;
-    if (!parent) {
-      const emptyButtonGroup = Array.from(contextSurface?.querySelectorAll?.("div") || [])
-        .find((node) => {
-          const className = String(node.className || "");
-          return className.includes("items-center") && className.includes("gap-2");
-        });
-      return emptyButtonGroup ? { parent: emptyButtonGroup, before: emptyButtonGroup.firstChild, nativeButtonClass: headerIconTextButtonClass } : null;
-    }
+    if (!parent) return null;
     return { parent, before: nativeButton, nativeButtonClass: nativeButton.className || "" };
   }
 
@@ -2518,13 +3001,6 @@
   function configureCodexPlusTrigger(menu, trigger, nativeButtonClass) {
     if (!trigger) return;
     if (nativeButtonClass) trigger.className = normalizeCodexPlusTriggerClassName(nativeButtonClass);
-    if (!trigger.querySelector(".codex-plus-backend-indicator")) {
-      const indicator = document.createElement("span");
-      indicator.className = "codex-plus-backend-indicator";
-      indicator.dataset.codexBackendIndicator = "true";
-      indicator.dataset.status = codexPlusBackendStatus.status || "checking";
-      trigger.prepend(indicator);
-    }
     if (trigger.dataset.codexPlusTriggerInstalled === "5") return;
     trigger.dataset.codexPlusTriggerInstalled = "5";
     trigger.addEventListener("click", (event) => {
@@ -2600,8 +3076,6 @@
       insertionPoint = findNativeMenuInsertionPoint();
     } else if (existing && insertionPoint && existing.parentElement === insertionPoint.parent) {
       configureCodexPlusTrigger(existing, existing.querySelector("button"), insertionPoint.nativeButtonClass);
-      const safeBefore = insertionPoint.before?.parentElement === insertionPoint.parent ? insertionPoint.before : null;
-      if (existing.nextSibling !== safeBefore) insertionPoint.parent.insertBefore(existing, safeBefore);
       removeDuplicateCodexPlusMenus(existing);
       return;
     } else if (existing && insertionPoint) {
@@ -2609,13 +3083,6 @@
       existing.className = "";
       const safeBefore = insertionPoint.before?.parentElement === insertionPoint.parent ? insertionPoint.before : null;
       insertionPoint.parent.insertBefore(existing, safeBefore);
-      removeDuplicateCodexPlusMenus(existing);
-      return;
-    } else if (existing) {
-      configureCodexPlusTrigger(existing, existing.querySelector("button"), headerIconTextButtonClass);
-      existing.className = codexPlusMenuFloatingClass;
-      document.documentElement.appendChild(existing);
-      updateFloatingCodexPlusMenuPosition(existing);
       removeDuplicateCodexPlusMenus(existing);
       return;
     }
@@ -2628,7 +3095,7 @@
     const indicator = ensureCodexPlusTriggerIndicator(trigger);
     if (indicator) indicator.dataset.status = codexPlusBackendStatus.status || "checking";
     setCodexPlusTriggerLabel(trigger);
-    const nativeButtonClass = insertionPoint?.nativeButtonClass || headerIconTextButtonClass;
+    const nativeButtonClass = insertionPoint?.nativeButtonClass || "codex-plus-trigger";
     configureCodexPlusTrigger(menu, trigger, nativeButtonClass);
     menu.appendChild(trigger);
     if (insertionPoint) {
@@ -3119,7 +3586,6 @@
 
   let cachedSessionRows = [];
   let cachedSessionRowsAt = 0;
-  let threadIdBadgeActive = false;
 
   function sessionRows(forceRefresh = false) {
     const now = Date.now();
@@ -3182,113 +3648,6 @@
     const rawTitle = (titleNode?.textContent || (titleNode ? "" : (row.textContent || "Untitled session")));
     const title = (titleNode ? rawTitle : rawTitle.replace(/\s*(导出|删除|移动|移出项目)(\s*(导出|删除|移动|移出项目))*$/g, "")).trim().slice(0, 160);
     return { session_id: sessionId, title };
-  }
-
-  function threadIdBadgeTitleNode(row) {
-    return row.querySelector(`${selectors.threadTitle}, .truncate.select-none, .truncate.text-base`);
-  }
-
-  function padThreadIdBadgePart(value) {
-    return String(value).padStart(2, "0");
-  }
-
-  function threadIdBadgeCreatedAt(sessionId) {
-    const timestampMs = uuidV7TimestampMs(sessionId);
-    const minReasonableMs = Date.UTC(2020, 0, 1);
-    const maxReasonableMs = Date.now() + 366 * 24 * 60 * 60 * 1000;
-    if (!timestampMs || timestampMs < minReasonableMs || timestampMs > maxReasonableMs) return null;
-    return new Date(timestampMs);
-  }
-
-  function formatThreadIdBadgeCreatedAt(date) {
-    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
-    return `${padThreadIdBadgePart(date.getMonth() + 1)}-${padThreadIdBadgePart(date.getDate())} ${padThreadIdBadgePart(date.getHours())}:${padThreadIdBadgePart(date.getMinutes())}`;
-  }
-
-  function threadIdBadgeMeta(sessionId) {
-    const id = projectMoveSessionKey(sessionId);
-    const compact = id.replaceAll("-", "");
-    const shortId = compact.slice(0, 8);
-    const createdAt = threadIdBadgeCreatedAt(sessionId);
-    const createdLabel = formatThreadIdBadgeCreatedAt(createdAt);
-    return {
-      id,
-      shortId,
-      createdAt,
-      label: shortId ? `[${shortId}${createdLabel ? ` ${createdLabel}` : ""}]` : "",
-    };
-  }
-
-  function wrapThreadTitleForBadge(row, titleNode) {
-    const parent = titleNode?.parentElement;
-    if (!parent) return null;
-    if (parent.dataset?.codexThreadIdBadgeWrap === "true") return parent;
-    const wrapper = document.createElement("span");
-    wrapper.dataset.codexThreadIdBadgeWrap = "true";
-    parent.insertBefore(wrapper, titleNode);
-    wrapper.appendChild(titleNode);
-    return wrapper;
-  }
-
-  function removeThreadIdBadges(root = document) {
-    root.querySelectorAll?.(`.${threadIdBadgeClass}`).forEach((badge) => badge.remove());
-    root.querySelectorAll?.('[data-codex-thread-id-badge-wrap="true"]').forEach((wrapper) => {
-      const parent = wrapper.parentElement;
-      if (!parent) return;
-      while (wrapper.firstChild) parent.insertBefore(wrapper.firstChild, wrapper);
-      wrapper.remove();
-    });
-    const rows = root.matches?.(selectors.sidebarThread) ? [root] : Array.from(root.querySelectorAll?.(selectors.sidebarThread) || []);
-    rows.forEach((row) => {
-      delete row.dataset.codexThreadIdBadge;
-      delete row.dataset.codexThreadIdBadgeVersion;
-    });
-  }
-
-  function installThreadIdBadge(row) {
-    const ref = sessionRefFromRow(row);
-    if (!ref.session_id) {
-      removeThreadIdBadges(row);
-      return;
-    }
-    const meta = threadIdBadgeMeta(ref.session_id);
-    const titleNode = threadIdBadgeTitleNode(row);
-    if (!meta.label || !titleNode) {
-      removeThreadIdBadges(row);
-      return;
-    }
-
-    const wrapper = wrapThreadTitleForBadge(row, titleNode);
-    if (!wrapper) return;
-
-    let badge = wrapper.querySelector(`.${threadIdBadgeClass}`);
-    if (!badge) {
-      badge = document.createElement("span");
-      badge.className = threadIdBadgeClass;
-      wrapper.insertBefore(badge, titleNode);
-    }
-
-    badge.dataset.codexThreadIdBadgeVersion = codexThreadIdBadgeVersion;
-    if (badge.textContent !== meta.label) badge.textContent = meta.label;
-    const fullTitle = meta.createdAt
-      ? `${meta.label}\nSession ID: ${meta.id}\nCreated: ${meta.createdAt.toLocaleString()}`
-      : `${meta.label}\nSession ID: ${meta.id}`;
-    badge.setAttribute("title", fullTitle);
-    badge.setAttribute("aria-label", fullTitle);
-    row.dataset.codexThreadIdBadge = meta.label;
-    row.dataset.codexThreadIdBadgeVersion = codexThreadIdBadgeVersion;
-  }
-
-  function refreshThreadIdBadges() {
-    if (!codexPlusSettings().threadIdBadge) {
-      if (threadIdBadgeActive) {
-        removeThreadIdBadges();
-        threadIdBadgeActive = false;
-      }
-      return;
-    }
-    threadIdBadgeActive = true;
-    sessionRows().forEach(installThreadIdBadge);
   }
 
   function codexPlusDiagnosticPayload(event, detail) {
@@ -4036,7 +4395,7 @@
     }
   }
 
-  function downloadMarkdownFallback(filename, markdown) {
+  function downloadMarkdown(filename, markdown) {
     if (!filename || typeof markdown !== "string") {
       throw new Error("导出结果不完整");
     }
@@ -4049,34 +4408,6 @@
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  async function saveMarkdown(filename, markdown) {
-    if (!filename || typeof markdown !== "string") {
-      throw new Error("导出结果不完整");
-    }
-    if (typeof window.showSaveFilePicker !== "function") {
-      downloadMarkdownFallback(filename, markdown);
-      return { status: "saved" };
-    }
-    try {
-      const handle = await window.showSaveFilePicker({
-        suggestedName: filename,
-        types: [{
-          description: "Markdown",
-          accept: { "text/markdown": [".md", ".markdown"] },
-        }],
-      });
-      const writable = await handle.createWritable();
-      await writable.write(markdown);
-      await writable.close();
-      return { status: "saved" };
-    } catch (error) {
-      if (error?.name === "AbortError") {
-        return { status: "cancelled", message: "导出已取消" };
-      }
-      throw error;
-    }
   }
 
   let codexStateApiPromise = null;
@@ -4116,8 +4447,6 @@
   let codexModelCatalog = { status: "loading", model: "", default_model: "", model_provider: "", provider_name: "", models: [], sources: [], responses_api: { status: "unknown", message: "" } };
   let codexModelCatalogLoadedAt = 0;
   let codexModelCatalogPromise = null;
-  let codexModelWhitelistRefreshTimer = 0;
-  let codexModelWhitelistRefreshUntil = 0;
   const codexPlusModelListRequestIds = new Set();
 
   if (window.__CODEX_PLUS_TEST_SERVICE_TIER__) {
@@ -4176,7 +4505,7 @@
         codexModelCatalog = result && typeof result === "object" ? result : { status: "failed", model: "", default_model: "", model_provider: "", provider_name: "", models: [], sources: [], responses_api: { status: "unknown", message: "" } };
         codexModelCatalogLoadedAt = Date.now();
         renderCodexPlusMenu();
-        scheduleCodexModelWhitelistRefresh();
+        patchCodexModelWhitelist();
         return codexModelCatalog;
       })
       .catch((error) => {
@@ -4420,43 +4749,9 @@
     return Object.keys(element).filter((key) => key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance") || key.startsWith("__reactProps"));
   }
 
-  function isWorkspaceChromeNode(node) {
-    if (!node || node.nodeType !== 1) return false;
-    if (node.closest?.('[data-app-action-sidebar-section-heading="Chats"], [data-app-action-sidebar-section-heading="Projects"], [data-app-action-sidebar-thread-id], [data-app-action-sidebar-project-row], [data-app-action-sidebar-project-id]')) {
-      return false;
-    }
-    return !!node.closest?.("main aside");
-  }
-
-  function patchReactModelStateNodes() {
-    const selector = "[role='menu'], [role='dialog'], [role='listbox'], [data-radix-popper-content-wrapper]";
-    return [document.body, ...document.querySelectorAll(selector)].filter((node) => node && !isWorkspaceChromeNode(node));
-  }
-
-  function shouldScheduleReactModelStatePatch(mutations) {
-    if (!codexPlusModelUnlockEnabled() || !codexPlusModelNames().length) return false;
-    if (!mutations) return false;
-    const selector = "[role='menu'], [role='dialog'], [role='listbox'], [data-radix-popper-content-wrapper]";
-    return mutations.some((mutation) => [...mutation.addedNodes].some((node) => {
-      if (node.nodeType !== 1 || isWorkspaceChromeNode(node)) return false;
-      return !!node.matches?.(selector) || !!node.querySelector?.(selector);
-    }));
-  }
-
-  function schedulePatchReactModelState() {
-    if (window.__codexPlusReactModelStatePatchPending) return;
-    window.__codexPlusReactModelStatePatchPending = true;
-    clearTimeout(window.__codexPlusReactModelStatePatchTimer);
-    window.__codexPlusReactModelStatePatchTimer = setTimeout(() => {
-      window.__codexPlusReactModelStatePatchPending = false;
-      window.__codexPlusReactModelStatePatchTimer = null;
-      patchReactModelState();
-    }, 120);
-  }
-
   function patchReactModelState() {
     const visited = new WeakSet();
-    const nodes = patchReactModelStateNodes();
+    const nodes = [document.body, ...document.querySelectorAll("button, [role='menu'], [role='dialog'], [data-radix-popper-content-wrapper]")].filter(Boolean);
     let changed = false;
     for (const node of nodes.slice(0, 220)) {
       for (const key of reactFiberKeys(node)) {
@@ -4534,8 +4829,25 @@
     if (client.__codexPlusModelRequestPatch === codexAppServerModelRequestPatchVersion) return true;
     const originalSendRequest = client.__codexPlusModelOriginalSendRequest || client.sendRequest.bind(client);
     client.__codexPlusModelOriginalSendRequest = originalSendRequest;
+    window.__codexPlusVerifiedAppServerRequestClient = client;
+    window.setTimeout(() => {
+      try {
+        window.__codexPlusAppServer?.refreshAccountRateLimits?.("verified-client-ready");
+      } catch (_) {}
+    }, 0);
     client.sendRequest = async function codexPlusModelPatchedSendRequest(method, params, options) {
       const result = await originalSendRequest(method, params, options);
+      if (
+        method !== "account/rateLimits/read" &&
+        !window.__codexPlusAccountRateLimitsPostSuccessTriggered
+      ) {
+        window.__codexPlusAccountRateLimitsPostSuccessTriggered = true;
+        window.setTimeout(() => {
+          try {
+            window.__codexPlusAppServer?.refreshAccountRateLimits?.("post-app-server-success");
+          } catch (_) {}
+        }, 0);
+      }
       if (!codexPlusModelUnlockEnabled()) return result;
       if (!codexPlusModelNames().length) await loadCodexModelCatalog();
       return patchAppServerModelResult(appServerModelRequestMethod(String(method || ""), params), result);
@@ -4582,62 +4894,17 @@
     void patch();
   }
 
-  function ensureCodexModelWhitelistInstalls() {
+  function patchCodexModelWhitelist() {
     if (!codexPlusModelUnlockEnabled()) return;
     installModelJsonResponsePatch();
     patchAppServerModelMessages();
     installAppServerModelRequestPatch();
-  }
-
-  function runCodexModelWhitelistRefreshPass() {
-    if (!codexPlusModelUnlockEnabled() || !codexPlusModelNames().length) return false;
-    let changed = false;
-    try {
-      patchStatsigModelWhitelist();
-      if (patchReactModelState()) changed = true;
-      installAppServerModelRequestPatch();
-    } catch (error) {
-      window.__codexPlusModelPatchFailures = window.__codexPlusModelPatchFailures || [];
-      window.__codexPlusModelPatchFailures.push(String(error?.stack || error));
-    }
-    return changed;
-  }
-
-  function scheduleCodexModelWhitelistRefresh(durationMs = 2500) {
-    if (!codexPlusModelUnlockEnabled()) return;
-    codexModelWhitelistRefreshUntil = Math.max(codexModelWhitelistRefreshUntil, Date.now() + durationMs);
-    if (codexModelWhitelistRefreshTimer) return;
-    sendCodexPlusDiagnostic("model_whitelist_refresh_scheduled", { durationMs });
-    const tick = () => {
-      codexModelWhitelistRefreshTimer = 0;
-      runCodexModelWhitelistRefreshPass();
-      if (Date.now() < codexModelWhitelistRefreshUntil) {
-        codexModelWhitelistRefreshTimer = window.setTimeout(tick, 120);
-      }
-    };
-    tick();
-  }
-
-  function patchCodexModelWhitelist() {
-    ensureCodexModelWhitelistInstalls();
     if (!codexPlusModelNames().length) {
       loadCodexModelCatalog();
       return;
     }
-    runCodexModelWhitelistRefreshPass();
-  }
-
-  function refreshCodexModelWhitelistFromScan(mutations) {
-    ensureCodexModelWhitelistInstalls();
-    if (!codexPlusModelNames().length) {
-      loadCodexModelCatalog();
-      return;
-    }
-    if (shouldScheduleReactModelStatePatch(mutations)) {
-      scheduleCodexModelWhitelistRefresh();
-    } else {
-      runCodexModelWhitelistRefreshPass();
-    }
+    patchStatsigModelWhitelist();
+    patchReactModelState();
   }
 
   function threadIdVariants(sessionId) {
@@ -6442,12 +6709,8 @@
   async function exportMarkdown(ref) {
     const result = await postJson("/export-markdown", ref);
     if (result.status === "exported" && result.filename && typeof result.markdown === "string") {
-      const saveResult = await saveMarkdown(result.filename, result.markdown);
-      if (saveResult?.status === "cancelled") {
-        showToast(saveResult.message || "导出已取消", null);
-      } else {
-        showToast(result.message || "导出成功", null);
-      }
+      downloadMarkdown(result.filename, result.markdown);
+      showToast(result.message || "导出成功", null);
       return;
     }
     showToast(result.message || "导出失败", null);
@@ -6593,7 +6856,6 @@
 
   function syncActionGroupLayout(row, group) {
     if (!row || !group) return;
-    if (group.dataset.codexActionLayoutStable === "true") return;
     const rowRect = row.getBoundingClientRect();
     const nativeButtons = nativeActionButtonsFromRow(row);
     const leftmostNative = nativeButtons
@@ -6613,7 +6875,6 @@
     group.style.setProperty("--codex-session-actions-right", `${right}px`);
     row.style.setProperty("--codex-session-title-mask", `${right + groupWidth + 12}px`);
     row.style.setProperty("--codex-session-title-max-width", `${maxTitleWidth}px`);
-    group.dataset.codexActionLayoutStable = "true";
   }
 
   function syncActionGroupsLayout() {
@@ -6809,6 +7070,7 @@
     const deleteReady = !settings.sessionDelete || existingDeleteButton?.dataset.codexDeleteVersion === codexDeleteVersion;
     const groupReady = existingGroup?.dataset.codexActionGroupVersion === codexActionGroupVersion;
     if (groupReady && deleteReady && !hasUnexpectedDelete && !hasUnexpectedMore && !hasUnexpectedExport && !hasUnexpectedMove && !missingDelete && !missingMore) {
+      syncActionGroupLayout(row, existingGroup);
       return;
     }
     removeActionGroups(row);
@@ -8271,8 +8533,8 @@
       unblockPluginInstallButtons();
       refreshForcePluginInstallUnlockLoop();
     }
-    refreshThreadIdBadges();
     sessionRows().forEach(tryAttachButton);
+    syncActionGroupsLayout();
     updateDeleteButtonOffsets();
     scheduleProjectMoveProjection();
     scheduleChatsSortCorrection();
@@ -8281,7 +8543,7 @@
     refreshConversationView();
     installCodexServiceTierBadge();
     scheduleThreadScrollSync();
-    refreshCodexModelWhitelistFromScan(window.__codexSessionDeleteLastMutations);
+    patchCodexModelWhitelist();
   }
 
   function runScanStep(step) {
@@ -8366,7 +8628,6 @@
   }
 
   function scheduleScan(mutations) {
-    window.__codexSessionDeleteLastMutations = mutations;
     scheduleZedRemoteMenuRefresh(mutations);
     if (!shouldScheduleScan(mutations)) return;
     if (window.__codexSessionDeleteScanPending) return;
@@ -8388,11 +8649,6 @@
   window.__codexPlusResizeHandler = () => {
     cancelAnimationFrame(codexPlusResizeRafId);
     codexPlusResizeRafId = requestAnimationFrame(() => {
-      sessionRows().forEach((row) => {
-        const group = actionGroupFromRow(row);
-        if (group) delete group.dataset.codexActionLayoutStable;
-      });
-      syncActionGroupsLayout();
       updateFloatingCodexPlusMenuPosition(document.getElementById(codexPlusMenuId));
       runScanStep(refreshConversationTimeline);
       runScanStep(refreshConversationView);

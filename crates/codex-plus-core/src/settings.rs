@@ -147,6 +147,12 @@ pub struct BackendSettings {
     pub codex_app_path: String,
     #[serde(rename = "codexExtraArgs", default)]
     pub codex_extra_args: Vec<String>,
+    #[serde(rename = "launchProxyEnabled", default)]
+    pub launch_proxy_enabled: bool,
+    #[serde(rename = "launchProxyUrl", default)]
+    pub launch_proxy_url: String,
+    #[serde(rename = "launchNoProxy", default)]
+    pub launch_no_proxy: String,
     #[serde(rename = "providerSyncEnabled", default)]
     pub provider_sync_enabled: bool,
     #[serde(rename = "providerSyncSavedProviders", default)]
@@ -177,8 +183,6 @@ pub struct BackendSettings {
     pub codex_app_project_move: bool,
     #[serde(rename = "codexAppConversationTimeline", default = "default_true")]
     pub codex_app_conversation_timeline: bool,
-    #[serde(rename = "codexAppThreadIdBadge", default)]
-    pub codex_app_thread_id_badge: bool,
     #[serde(rename = "codexAppConversationView", default)]
     pub codex_app_conversation_view: bool,
     #[serde(rename = "codexAppThreadScrollRestore", default = "default_true")]
@@ -244,6 +248,9 @@ impl Default for BackendSettings {
         Self {
             codex_app_path: String::new(),
             codex_extra_args: Vec::new(),
+            launch_proxy_enabled: false,
+            launch_proxy_url: String::new(),
+            launch_no_proxy: "localhost,127.0.0.1,::1".to_string(),
             provider_sync_enabled: false,
             provider_sync_saved_providers: Vec::new(),
             provider_sync_manual_providers: Vec::new(),
@@ -259,7 +266,6 @@ impl Default for BackendSettings {
             codex_app_markdown_export: true,
             codex_app_project_move: true,
             codex_app_conversation_timeline: true,
-            codex_app_thread_id_badge: false,
             codex_app_conversation_view: false,
             codex_app_thread_scroll_restore: true,
             codex_app_zed_remote_open: true,
@@ -564,7 +570,6 @@ fn merge_known_setting_fields(target: &mut Map<String, Value>, source: &Map<Stri
     merge_bool_setting(target, source, "codexAppMarkdownExport");
     merge_bool_setting(target, source, "codexAppProjectMove");
     merge_bool_setting(target, source, "codexAppConversationTimeline");
-    merge_bool_setting(target, source, "codexAppThreadIdBadge");
     merge_bool_setting(target, source, "codexAppConversationView");
     merge_bool_setting(target, source, "codexAppThreadScrollRestore");
     merge_bool_setting(target, source, "codexAppZedRemoteOpen");
@@ -783,6 +788,8 @@ fn settings_to_object(settings: &BackendSettings) -> Map<String, Value> {
 }
 
 fn normalize_settings_config_sections(mut settings: BackendSettings) -> BackendSettings {
+    settings.launch_proxy_url = settings.launch_proxy_url.trim().to_string();
+    settings.launch_no_proxy = settings.launch_no_proxy.trim().to_string();
     let (common, extracted_context) =
         split_context_config_sections(&settings.relay_common_config_contents);
     let context = join_config_sections(&[
@@ -904,7 +911,6 @@ mod tests {
         assert!(settings.codex_app_plugin_entry_unlock);
         assert!(settings.codex_app_plugin_marketplace_unlock);
         assert!(settings.codex_app_force_plugin_install);
-        assert!(!settings.codex_app_thread_id_badge);
         assert!(!settings.codex_goals_enabled);
         assert!(settings.codex_app_path.is_empty());
         assert!(settings.codex_extra_args.is_empty());
@@ -1394,7 +1400,6 @@ experimental_bearer_token = "sk-existing""#
             "codexAppPluginEntryUnlock": false,
             "codexAppSessionDelete": false,
             "codexAppConversationView": true,
-            "codexAppThreadIdBadge": true,
             "codexAppServiceTierControls": true,
             "codexGoalsEnabled": true,
             "relayBaseUrl": "https://relay.example.test/v1",
@@ -1411,7 +1416,6 @@ experimental_bearer_token = "sk-existing""#
         assert!(!updated.codex_app_plugin_entry_unlock);
         assert!(!updated.codex_app_session_delete);
         assert!(updated.codex_app_conversation_view);
-        assert!(updated.codex_app_thread_id_badge);
         assert!(updated.codex_app_service_tier_controls);
         assert!(updated.codex_goals_enabled);
         assert_eq!(updated.relay_base_url, "https://relay.example.test/v1");

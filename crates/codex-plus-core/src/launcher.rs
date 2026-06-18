@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -19,6 +20,8 @@ use crate::status::{LaunchStatus, StatusStore};
 const POST_LAUNCH_COMPUTER_USE_GUARD_SECONDS: &[u64] = &[0, 5, 15, 30, 60, 120, 180, 240, 300];
 #[cfg_attr(not(windows), allow(dead_code))]
 const POST_LAUNCH_COMPUTER_USE_GUARD_STABLE_ATTEMPTS: usize = 3;
+const PACKAGED_CDP_READY_ATTEMPTS: usize = 10;
+const PACKAGED_CDP_READY_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodexLaunch {
@@ -140,6 +143,7 @@ pub trait LaunchHooks: Send + Sync {
         &self,
         app_dir: &Path,
         debug_port: u16,
+        settings: &BackendSettings,
         extra_args: &[String],
     ) -> anyhow::Result<CodexLaunch>;
     async fn bridge_context(
@@ -264,7 +268,7 @@ where
         }
 
         let launch = hooks
-            .launch_codex(&app_dir, debug_port, &settings.codex_extra_args)
+            .launch_codex(&app_dir, debug_port, &settings, &settings.codex_extra_args)
             .await?;
         launched = Some(launch.clone());
         keep_launched_on_error = true;
@@ -489,8 +493,27 @@ impl LaunchHooks for DefaultLaunchHooks {
         &self,
         app_dir: &Path,
         debug_port: u16,
+        settings: &BackendSettings,
         extra_args: &[String],
     ) -> anyhow::Result<CodexLaunch> {
+        let launch_proxy = launch_proxy_config(settings);
+        let launch_proxy_env = launch_proxy
+            .as_ref()
+            .map(|config| config.env_map.clone());
+        let _ = crate::diagnostic_log::append_diagnostic_log(
+            "launcher.proxy_configuration",
+            serde_json::json!({
+                "debug_port": debug_port,
+                "app_dir": app_dir.to_string_lossy(),
+                "enabled": settings.launch_proxy_enabled,
+                "configured_proxy_url": settings.launch_proxy_url.trim(),
+                "resolved_proxy_url": launch_proxy.as_ref().map(|config| config.proxy_url.as_str()),
+                "no_proxy": launch_proxy.as_ref().map(|config| config.no_proxy.as_str()),
+                "source": launch_proxy.as_ref().map(|config| config.source).unwrap_or(
+                    if settings.launch_proxy_enabled { "unresolved" } else { "disabled" }
+                ),
+            }),
+        );
         if cfg!(windows) {
             if let Some(activation) = build_packaged_activation(app_dir, debug_port, extra_args) {
                 let CodexLaunch::PackagedActivation {
@@ -501,8 +524,26 @@ impl LaunchHooks for DefaultLaunchHooks {
                 else {
                     unreachable!();
                 };
+                let app_user_model_id_for_log = app_user_model_id.clone();
+                let preexisting_cdp_targets = query_cdp_targets(debug_port).await;
+                let preexisting_cdp_target_ids = cdp_target_fingerprints(&preexisting_cdp_targets);
+                if preexisting_cdp_targets.iter().any(is_codex_cdp_target) {
+                    let _ = crate::diagnostic_log::append_diagnostic_log(
+                        "launcher.packaged_activation_reuse_preexisting_cdp",
+                        serde_json::json!({
+                            "debug_port": debug_port,
+                            "app_user_model_id": app_user_model_id_for_log,
+                            "preexisting_cdp_target_count": preexisting_cdp_targets.len()
+                        }),
+                    );
+                    return Ok(CodexLaunch::PackagedActivation {
+                        app_user_model_id: app_user_model_id.clone(),
+                        arguments: arguments.clone(),
+                        process_id: None,
+                    });
+                }
                 let process_id = activate_packaged_app(app_user_model_id, arguments).await?;
-                return Ok(match activation {
+                let packaged_launch = match activation {
                     CodexLaunch::PackagedActivation {
                         app_user_model_id,
                         arguments,
@@ -513,7 +554,27 @@ impl LaunchHooks for DefaultLaunchHooks {
                         process_id: Some(process_id),
                     },
                     CodexLaunch::Process { .. } => unreachable!(),
-                });
+                };
+                if cdp_json_ready(
+                    debug_port,
+                    PACKAGED_CDP_READY_ATTEMPTS,
+                    PACKAGED_CDP_READY_DELAY,
+                    &preexisting_cdp_target_ids,
+                )
+                .await
+                {
+                    return Ok(packaged_launch);
+                }
+                let _ = crate::diagnostic_log::append_diagnostic_log(
+                    "launcher.packaged_activation_cdp_unready_direct_fallback",
+                    serde_json::json!({
+                        "debug_port": debug_port,
+                        "app_user_model_id": app_user_model_id_for_log,
+                        "process_id": process_id,
+                        "preexisting_cdp_target_count": preexisting_cdp_targets.len()
+                    }),
+                );
+                let _ = terminate_windows_process_id(process_id).await;
             }
         }
 
@@ -523,20 +584,36 @@ impl LaunchHooks for DefaultLaunchHooks {
             } else {
                 MacosCleanupPolicy::QuitIfNotPreviouslyRunning
             };
-            let command = build_macos_open_command(app_dir, debug_port, extra_args);
+            let use_direct_launch = launch_proxy_env.is_some();
+            let command = if use_direct_launch {
+                build_codex_command(app_dir, debug_port, extra_args)
+            } else {
+                build_macos_open_command(app_dir, debug_port, extra_args)
+            };
             let executable = command
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("macOS open command is empty"))?;
-            let child = Command::new(executable)
+            let mut child_command = Command::new(executable);
+            child_command
                 .args(&command[1..])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::null());
+            if let Some(env_map) = &launch_proxy_env {
+                for (key, value) in env_map {
+                    child_command.env(key, value);
+                }
+            }
+            let child = child_command
                 .spawn()
                 .context("failed to launch macOS Codex app")?;
             *self.child.lock().await = Some(child);
             return Ok(CodexLaunch::Process {
                 command,
-                wait_strategy: ProcessWaitStrategy::ExternalWaitCommand,
+                wait_strategy: if use_direct_launch {
+                    ProcessWaitStrategy::TrackedChild
+                } else {
+                    ProcessWaitStrategy::ExternalWaitCommand
+                },
                 macos_cleanup_policy: Some(cleanup_policy),
             });
         }
@@ -550,6 +627,11 @@ impl LaunchHooks for DefaultLaunchHooks {
             .args(&command[1..])
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(env_map) = &launch_proxy_env {
+            for (key, value) in env_map {
+                child_command.env(key, value);
+            }
+        }
         #[cfg(windows)]
         child_command.creation_flags(crate::windows_integration::CREATE_NO_WINDOW);
         let child = child_command
@@ -628,26 +710,15 @@ impl LaunchHooks for DefaultLaunchHooks {
                 if let Some(mut child) = self.child.lock().await.take() {
                     let _ = child.wait().await;
                 }
+                Ok(())
             }
             CodexLaunch::PackagedActivation { process_id, .. } => {
                 if let Some(process_id) = process_id {
                     wait_for_windows_process_id(*process_id).await?;
                 }
+                Ok(())
             }
         }
-        let mut empty_streak = 0u32;
-        loop {
-            if crate::watcher::find_codex_processes().is_empty() {
-                empty_streak = empty_streak.saturating_add(1);
-                if empty_streak >= 3 {
-                    break;
-                }
-            } else {
-                empty_streak = 0;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        }
-        Ok(())
     }
 
     async fn shutdown_helper(&self, _helper_port: u16) {
@@ -700,6 +771,60 @@ impl LaunchHooks for DefaultLaunchHooks {
     }
 }
 
+#[derive(Clone)]
+struct LaunchProxyConfig {
+    proxy_url: String,
+    no_proxy: String,
+    source: &'static str,
+    env_map: Vec<(String, String)>,
+}
+
+fn launch_proxy_config(settings: &BackendSettings) -> Option<LaunchProxyConfig> {
+    if !settings.launch_proxy_enabled {
+        return None;
+    }
+
+    let (proxy_url, source) = if let Some(proxy_url) = normalize_proxy_url(&settings.launch_proxy_url) {
+        (proxy_url, "settings")
+    } else if let Some(proxy_url) = crate::proxy::detect_system_proxy() {
+        (proxy_url, "system")
+    } else {
+        return None;
+    };
+    let no_proxy = if settings.launch_no_proxy.trim().is_empty() {
+        "localhost,127.0.0.1,::1".to_string()
+    } else {
+        settings.launch_no_proxy.trim().to_string()
+    };
+
+    Some(LaunchProxyConfig {
+        proxy_url: proxy_url.clone(),
+        no_proxy: no_proxy.clone(),
+        source,
+        env_map: vec![
+            ("HTTP_PROXY".to_string(), proxy_url.clone()),
+            ("HTTPS_PROXY".to_string(), proxy_url.clone()),
+            ("ALL_PROXY".to_string(), proxy_url.clone()),
+            ("http_proxy".to_string(), proxy_url.clone()),
+            ("https_proxy".to_string(), proxy_url.clone()),
+            ("all_proxy".to_string(), proxy_url),
+            ("NO_PROXY".to_string(), no_proxy.clone()),
+            ("no_proxy".to_string(), no_proxy),
+        ],
+    })
+}
+
+fn normalize_proxy_url(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return Some(trimmed.to_string());
+    }
+    Some(format!("http://{trimmed}"))
+}
+
 async fn handle_helper_connection(
     mut stream: tokio::net::TcpStream,
     remote_addr: Option<SocketAddr>,
@@ -712,7 +837,7 @@ async fn handle_helper_connection(
     let raw_path = parts.next().unwrap_or_default();
     let path = raw_path.split('?').next().unwrap_or(raw_path);
     let request_body = http_request_body(&request);
-    let request_user_agent = header_value_from_request(&request, "user-agent");
+    let original_user_agent = http_header_value(&request, "user-agent");
     let remote_addr_text = remote_addr.map(|addr| addr.to_string());
 
     let _ = crate::diagnostic_log::append_diagnostic_log(
@@ -730,10 +855,10 @@ async fn handle_helper_connection(
         return handle_protocol_proxy_connection(
             &mut stream,
             request_body,
-            request_user_agent.as_deref(),
             method,
             path,
             remote_addr_text,
+            original_user_agent,
         )
         .await;
     }
@@ -741,20 +866,20 @@ async fn handle_helper_connection(
         return handle_chat_completions_proxy_connection(
             &mut stream,
             request_body,
-            request_user_agent.as_deref(),
             method,
             path,
             remote_addr_text,
+            original_user_agent,
         )
         .await;
     }
     if crate::protocol_proxy::is_models_proxy_path(path) && matches!(method, "GET" | "OPTIONS") {
         return handle_models_proxy_connection(
             &mut stream,
-            request_user_agent.as_deref(),
             method,
             path,
             remote_addr_text,
+            original_user_agent,
         )
         .await;
     }
@@ -908,10 +1033,10 @@ fn overlay_image_content_type(path: &Path) -> Option<&'static str> {
 
 async fn handle_models_proxy_connection(
     stream: &mut tokio::net::TcpStream,
-    request_user_agent: Option<&str>,
     method: &str,
     path: &str,
     remote_addr_text: Option<String>,
+    original_user_agent: Option<&str>,
 ) -> anyhow::Result<()> {
     if method == "OPTIONS" {
         write_http_response(
@@ -925,8 +1050,7 @@ async fn handle_models_proxy_connection(
         return Ok(());
     }
 
-    let upstream = match crate::protocol_proxy::open_models_proxy_request(request_user_agent).await
-    {
+    let upstream = match crate::protocol_proxy::open_models_proxy_request(original_user_agent).await {
         Ok(upstream) => upstream,
         Err(error) => {
             let body = serde_json::to_vec(&serde_json::json!({
@@ -979,40 +1103,42 @@ async fn handle_models_proxy_connection(
 async fn handle_protocol_proxy_connection(
     stream: &mut tokio::net::TcpStream,
     request_body: &str,
-    request_user_agent: Option<&str>,
     method: &str,
     path: &str,
     remote_addr_text: Option<String>,
+    original_user_agent: Option<&str>,
 ) -> anyhow::Result<()> {
     let request_json = serde_json::from_str::<serde_json::Value>(request_body).ok();
-    let upstream =
-        match crate::protocol_proxy::open_responses_proxy_request(request_body, request_user_agent)
-            .await
-        {
-            Ok(upstream) => upstream,
-            Err(error) => {
-                let body = serde_json::to_vec(&serde_json::json!({
-                    "status": "failed",
-                    "message": error.to_string()
-                }))?;
-                write_http_response(
-                    stream,
-                    "502 Bad Gateway",
-                    "application/json; charset=utf-8",
-                    &body,
-                )
-                .await?;
-                log_helper_response(
-                    "helper.protocol_proxy_failed",
-                    method,
-                    path,
-                    "502 Bad Gateway",
-                    remote_addr_text,
-                );
-                stream.shutdown().await?;
-                return Ok(());
-            }
-        };
+    let upstream = match crate::protocol_proxy::open_responses_proxy_request(
+        request_body,
+        original_user_agent,
+    )
+    .await
+    {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            let body = serde_json::to_vec(&serde_json::json!({
+                "status": "failed",
+                "message": error.to_string()
+            }))?;
+            write_http_response(
+                stream,
+                "502 Bad Gateway",
+                "application/json; charset=utf-8",
+                &body,
+            )
+            .await?;
+            log_helper_response(
+                "helper.protocol_proxy_failed",
+                method,
+                path,
+                "502 Bad Gateway",
+                remote_addr_text,
+            );
+            stream.shutdown().await?;
+            return Ok(());
+        }
+    };
 
     if !upstream.is_success() {
         let status = upstream.status();
@@ -1107,41 +1233,42 @@ async fn handle_protocol_proxy_connection(
 async fn handle_chat_completions_proxy_connection(
     stream: &mut tokio::net::TcpStream,
     request_body: &str,
-    request_user_agent: Option<&str>,
     method: &str,
     path: &str,
     remote_addr_text: Option<String>,
+    original_user_agent: Option<&str>,
 ) -> anyhow::Result<()> {
-    let upstream = match crate::protocol_proxy::open_chat_completions_proxy_request(
-        request_body,
-        request_user_agent,
-    )
-    .await
-    {
-        Ok(upstream) => upstream,
-        Err(error) => {
-            let body = serde_json::to_vec(&serde_json::json!({
-                "status": "failed",
-                "message": error.to_string()
-            }))?;
-            write_http_response(
-                stream,
-                "502 Bad Gateway",
-                "application/json; charset=utf-8",
-                &body,
-            )
-            .await?;
-            log_helper_response(
-                "helper.chat_completions_proxy_failed",
-                method,
-                path,
-                "502 Bad Gateway",
-                remote_addr_text,
-            );
-            stream.shutdown().await?;
-            return Ok(());
-        }
-    };
+    let upstream =
+        match crate::protocol_proxy::open_chat_completions_proxy_request(
+            request_body,
+            original_user_agent,
+        )
+        .await
+        {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                let body = serde_json::to_vec(&serde_json::json!({
+                    "status": "failed",
+                    "message": error.to_string()
+                }))?;
+                write_http_response(
+                    stream,
+                    "502 Bad Gateway",
+                    "application/json; charset=utf-8",
+                    &body,
+                )
+                .await?;
+                log_helper_response(
+                    "helper.chat_completions_proxy_failed",
+                    method,
+                    path,
+                    "502 Bad Gateway",
+                    remote_addr_text,
+                );
+                stream.shutdown().await?;
+                return Ok(());
+            }
+        };
 
     let status = upstream.status();
     let is_success = upstream.is_success();
@@ -1232,7 +1359,7 @@ fn log_helper_response(
 
 #[cfg(test)]
 mod computer_use_tests {
-    use super::{header_value_from_request, overlay_image_content_type};
+    use super::overlay_image_content_type;
     use std::path::Path;
 
     #[test]
@@ -1250,16 +1377,6 @@ mod computer_use_tests {
             Some("image/webp")
         );
         assert_eq!(overlay_image_content_type(Path::new("overlay.txt")), None);
-    }
-
-    #[test]
-    fn header_value_from_request_reads_user_agent_case_insensitively() {
-        let request = "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: Codex/26.614\r\nContent-Length: 2\r\n\r\n{}";
-
-        assert_eq!(
-            header_value_from_request(request, "user-agent").as_deref(),
-            Some("Codex/26.614")
-        );
     }
 }
 
@@ -1317,20 +1434,19 @@ fn http_request_body(request: &str) -> &str {
         .unwrap_or_default()
 }
 
-fn header_value_from_request(request: &str, header_name: &str) -> Option<String> {
-    request
+fn http_header_value<'a>(request: &'a str, header_name: &str) -> Option<&'a str> {
+    let headers = request
         .split_once("\r\n\r\n")
-        .map(|(headers, _)| headers)
-        .unwrap_or(request)
-        .lines()
-        .skip(1)
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.trim()
-                .eq_ignore_ascii_case(header_name)
-                .then(|| value.trim().to_string())
-        })
-        .filter(|value| !value.is_empty())
+        .map(|(head, _)| head)
+        .unwrap_or(request);
+    headers.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.trim().eq_ignore_ascii_case(header_name) {
+            Some(value.trim())
+        } else {
+            None
+        }
+    })
 }
 
 fn sanitize_diagnostic_event(event: &str) -> String {
@@ -1380,6 +1496,145 @@ pub fn build_packaged_activation(
         arguments: command_line_arguments(&build_codex_arguments(debug_port, extra_args)),
         process_id: None,
     })
+}
+
+async fn cdp_json_ready(
+    debug_port: u16,
+    attempts: usize,
+    delay: std::time::Duration,
+    preexisting_targets: &HashSet<String>,
+) -> bool {
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_millis(500))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return false,
+    };
+    for attempt in 0..attempts {
+        if cdp_json_ready_once(&client, debug_port, preexisting_targets).await {
+            return true;
+        }
+        if attempt + 1 < attempts {
+            tokio::time::sleep(delay).await;
+        }
+    }
+    false
+}
+
+async fn query_cdp_targets(debug_port: u16) -> Vec<crate::cdp::CdpTarget> {
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_millis(500))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return Vec::new(),
+    };
+    let Some(targets) = query_cdp_targets_once(&client, debug_port).await else {
+        return Vec::new();
+    };
+    targets
+}
+
+fn cdp_target_fingerprints(targets: &[crate::cdp::CdpTarget]) -> HashSet<String> {
+    targets.iter().map(cdp_target_fingerprint).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CdpTargetReadiness {
+    Ready,
+    NotPage,
+    MissingWebsocket,
+    NotCodexContext,
+    Preexisting,
+}
+
+async fn cdp_json_ready_once(
+    client: &reqwest::Client,
+    debug_port: u16,
+    preexisting_targets: &HashSet<String>,
+) -> bool {
+    let Some(targets) = query_cdp_targets_once(client, debug_port).await else {
+        return false;
+    };
+    targets.iter().any(|target| {
+        let readiness = cdp_target_readiness(target, preexisting_targets);
+        let accepted = readiness == CdpTargetReadiness::Ready;
+        let _ = crate::diagnostic_log::append_diagnostic_log(
+            "launcher.cdp_readiness_target",
+            serde_json::json!({
+                "debug_port": debug_port,
+                "target_id": target.id,
+                "target_type": target.target_type,
+                "title": target.title,
+                "url": target.url,
+                "has_websocket": target.web_socket_debugger_url.as_deref().is_some_and(|url| !url.is_empty()),
+                "fingerprint": cdp_target_fingerprint(target),
+                "readiness": format!("{readiness:?}"),
+                "accepted": accepted
+            }),
+        );
+        accepted
+    })
+}
+
+async fn query_cdp_targets_once(
+    client: &reqwest::Client,
+    debug_port: u16,
+) -> Option<Vec<crate::cdp::CdpTarget>> {
+    for url in [
+        format!("http://127.0.0.1:{debug_port}/json"),
+        format!("http://[::1]:{debug_port}/json"),
+    ] {
+        let Ok(response) = client.get(url).send().await else {
+            continue;
+        };
+        let Ok(response) = response.error_for_status() else {
+            continue;
+        };
+        let Ok(targets) = response.json::<Vec<crate::cdp::CdpTarget>>().await else {
+            continue;
+        };
+        return Some(targets);
+    }
+    None
+}
+
+fn cdp_target_fingerprint(target: &crate::cdp::CdpTarget) -> String {
+    if !target.id.is_empty() {
+        return target.id.clone();
+    }
+    target.web_socket_debugger_url.clone().unwrap_or_default()
+}
+
+fn is_codex_cdp_target(target: &crate::cdp::CdpTarget) -> bool {
+    cdp_target_readiness(target, &HashSet::new()) == CdpTargetReadiness::Ready
+}
+
+fn cdp_target_readiness(
+    target: &crate::cdp::CdpTarget,
+    preexisting_targets: &HashSet<String>,
+) -> CdpTargetReadiness {
+    if target.target_type != "page" {
+        return CdpTargetReadiness::NotPage;
+    }
+    if !target
+        .web_socket_debugger_url
+        .as_deref()
+        .is_some_and(|url| !url.is_empty())
+    {
+        return CdpTargetReadiness::MissingWebsocket;
+    }
+    if preexisting_targets.contains(&cdp_target_fingerprint(target)) {
+        return CdpTargetReadiness::Preexisting;
+    }
+    let haystack = format!("{} {}", target.title, target.url).to_lowercase();
+    if !haystack.contains("codex") {
+        return CdpTargetReadiness::NotCodexContext;
+    }
+    CdpTargetReadiness::Ready
 }
 
 async fn retry_injection(debug_port: u16, helper_port: u16) -> anyhow::Result<()> {
@@ -1893,6 +2148,144 @@ fn activate_packaged_app_blocking(app_user_model_id: &str, arguments: &str) -> a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cdp_target(
+        id: &str,
+        target_type: &str,
+        title: &str,
+        url: &str,
+        ws: Option<&str>,
+    ) -> crate::cdp::CdpTarget {
+        crate::cdp::CdpTarget {
+            id: id.to_string(),
+            target_type: target_type.to_string(),
+            title: title.to_string(),
+            url: url.to_string(),
+            web_socket_debugger_url: ws.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn cdp_readiness_accepts_only_codex_page_targets_with_websocket() {
+        assert!(is_codex_cdp_target(&cdp_target(
+            "target-1",
+            "page",
+            "Codex",
+            "https://codex.local/",
+            Some("ws://127.0.0.1:9229/devtools/page/target-1"),
+        )));
+        assert!(!is_codex_cdp_target(&cdp_target(
+            "target-2",
+            "page",
+            "Other App",
+            "https://example.test/",
+            Some("ws://127.0.0.1:9229/devtools/page/target-2"),
+        )));
+        assert!(!is_codex_cdp_target(&cdp_target(
+            "target-3",
+            "worker",
+            "Codex Worker",
+            "https://codex.local/",
+            Some("ws://127.0.0.1:9229/devtools/page/target-3"),
+        )));
+        assert!(!is_codex_cdp_target(&cdp_target(
+            "target-4",
+            "page",
+            "Codex",
+            "https://codex.local/",
+            None,
+        )));
+    }
+
+    #[test]
+    fn cdp_readiness_rejects_preexisting_codex_target() {
+        let target = cdp_target(
+            "target-1",
+            "page",
+            "Codex",
+            "https://codex.local/",
+            Some("ws://127.0.0.1:9229/devtools/page/target-1"),
+        );
+        let mut preexisting = HashSet::new();
+        preexisting.insert(cdp_target_fingerprint(&target));
+
+        assert_eq!(
+            cdp_target_readiness(&target, &preexisting),
+            CdpTargetReadiness::Preexisting
+        );
+    }
+
+    #[test]
+    fn cdp_readiness_reports_rejection_reasons() {
+        assert_eq!(
+            cdp_target_readiness(
+                &cdp_target(
+                    "target-1",
+                    "worker",
+                    "Codex Worker",
+                    "https://codex.local/",
+                    Some("ws://127.0.0.1:9229/devtools/page/target-1"),
+                ),
+                &HashSet::new(),
+            ),
+            CdpTargetReadiness::NotPage
+        );
+        assert_eq!(
+            cdp_target_readiness(
+                &cdp_target(
+                    "target-2",
+                    "page",
+                    "Other App",
+                    "https://example.test/",
+                    None
+                ),
+                &HashSet::new(),
+            ),
+            CdpTargetReadiness::MissingWebsocket
+        );
+        assert_eq!(
+            cdp_target_readiness(
+                &cdp_target(
+                    "target-3",
+                    "page",
+                    "Other App",
+                    "https://example.test/",
+                    Some("ws://127.0.0.1:9229/devtools/page/target-3"),
+                ),
+                &HashSet::new(),
+            ),
+            CdpTargetReadiness::NotCodexContext
+        );
+    }
+
+    #[test]
+    fn cdp_target_fingerprint_prefers_stable_id() {
+        let target = cdp_target(
+            "target-1",
+            "page",
+            "Codex",
+            "https://codex.local/",
+            Some("ws://127.0.0.1:9229/devtools/page/target-1"),
+        );
+
+        assert_eq!(cdp_target_fingerprint(&target), "target-1");
+    }
+
+    #[test]
+    fn cdp_target_fingerprint_falls_back_to_websocket_url() {
+        let target = cdp_target(
+            "",
+            "page",
+            "Codex",
+            "https://codex.local/",
+            Some("ws://127.0.0.1:9229/devtools/page/target-1"),
+        );
+
+        assert_eq!(
+            cdp_target_fingerprint(&target),
+            "ws://127.0.0.1:9229/devtools/page/target-1"
+        );
+    }
 
     #[test]
     fn post_launch_guard_stops_after_stable_ready_artifacts() {
