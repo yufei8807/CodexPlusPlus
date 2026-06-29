@@ -185,6 +185,12 @@ pub struct BackendSettings {
     pub codex_app_path: String,
     #[serde(rename = "codexExtraArgs", default)]
     pub codex_extra_args: Vec<String>,
+    #[serde(rename = "launchProxyEnabled", default)]
+    pub launch_proxy_enabled: bool,
+    #[serde(rename = "launchProxyUrl", default)]
+    pub launch_proxy_url: String,
+    #[serde(rename = "launchNoProxy", default)]
+    pub launch_no_proxy: String,
     #[serde(rename = "providerSyncEnabled", default)]
     pub provider_sync_enabled: bool,
     #[serde(rename = "providerSyncSavedProviders", default)]
@@ -302,6 +308,9 @@ impl Default for BackendSettings {
         Self {
             codex_app_path: String::new(),
             codex_extra_args: Vec::new(),
+            launch_proxy_enabled: false,
+            launch_proxy_url: String::new(),
+            launch_no_proxy: "localhost,127.0.0.1,::1".to_string(),
             provider_sync_enabled: false,
             provider_sync_saved_providers: Vec::new(),
             provider_sync_manual_providers: Vec::new(),
@@ -643,6 +652,21 @@ fn merge_known_setting_fields(target: &mut Map<String, Value>, source: &Map<Stri
             ),
         );
     }
+    if let Some(value) = source.get("launchProxyEnabled").and_then(Value::as_bool) {
+        target.insert("launchProxyEnabled".to_string(), Value::Bool(value));
+    }
+    if let Some(value) = source.get("launchProxyUrl").and_then(Value::as_str) {
+        target.insert(
+            "launchProxyUrl".to_string(),
+            Value::String(value.trim().to_string()),
+        );
+    }
+    if let Some(value) = source.get("launchNoProxy").and_then(Value::as_str) {
+        target.insert(
+            "launchNoProxy".to_string(),
+            Value::String(value.trim().to_string()),
+        );
+    }
     if let Some(value) = source.get("providerSyncEnabled").and_then(Value::as_bool) {
         target.insert("providerSyncEnabled".to_string(), Value::Bool(value));
     }
@@ -923,6 +947,8 @@ fn settings_to_object(settings: &BackendSettings) -> Map<String, Value> {
 }
 
 fn normalize_settings_config_sections(mut settings: BackendSettings) -> BackendSettings {
+    settings.launch_proxy_url = settings.launch_proxy_url.trim().to_string();
+    settings.launch_no_proxy = settings.launch_no_proxy.trim().to_string();
     let (common, extracted_context) =
         split_context_config_sections(&settings.relay_common_config_contents);
     let context = join_config_sections(&[
@@ -1049,6 +1075,9 @@ mod tests {
         assert!(!settings.codex_goals_enabled);
         assert!(settings.codex_app_path.is_empty());
         assert!(settings.codex_extra_args.is_empty());
+        assert!(!settings.launch_proxy_enabled);
+        assert!(settings.launch_proxy_url.is_empty());
+        assert_eq!(settings.launch_no_proxy, "localhost,127.0.0.1,::1");
         assert_eq!(
             settings.zed_remote_open_strategy,
             ZedOpenStrategy::AddToFocusedWorkspace
@@ -1069,12 +1098,15 @@ mod tests {
     #[test]
     fn settings_deserialize_uses_existing_json_keys() {
         let settings: BackendSettings = serde_json::from_str(
-            r#"{"codexAppPath":"C:\\Portable\\Codex\\app","providerSyncEnabled":true,"codexGoalsEnabled":true,"cliWrapperEnabled":true,"cliWrapperBaseUrl":"https://example.test","cliWrapperApiKey":"sk-test","cliWrapperApiKeyEnv":""}"#,
+            r#"{"codexAppPath":"C:\\Portable\\Codex\\app","providerSyncEnabled":true,"codexGoalsEnabled":true,"launchProxyEnabled":true,"launchProxyUrl":" http://127.0.0.1:7890 ","launchNoProxy":" localhost,127.0.0.1 ","cliWrapperEnabled":true,"cliWrapperBaseUrl":"https://example.test","cliWrapperApiKey":"sk-test","cliWrapperApiKeyEnv":""}"#,
         )
         .unwrap();
         assert_eq!(settings.codex_app_path, r"C:\Portable\Codex\app");
         assert!(settings.provider_sync_enabled);
         assert!(settings.codex_goals_enabled);
+        assert!(settings.launch_proxy_enabled);
+        assert_eq!(settings.launch_proxy_url, " http://127.0.0.1:7890 ");
+        assert_eq!(settings.launch_no_proxy, " localhost,127.0.0.1 ");
         assert!(settings.cli_wrapper_enabled);
         assert_eq!(settings.cli_wrapper_base_url, "https://example.test");
         assert_eq!(settings.cli_wrapper_api_key, "sk-test");
@@ -1596,6 +1628,9 @@ experimental_bearer_token = "sk-existing""#
             "codexAppNativeMenuLocalization": false,
             "codexAppServiceTierControls": true,
             "codexGoalsEnabled": true,
+            "launchProxyEnabled": true,
+            "launchProxyUrl": " http://127.0.0.1:7890 ",
+            "launchNoProxy": " localhost,127.0.0.1,::1 ",
             "relayBaseUrl": "https://relay.example.test/v1",
             "relayApiKey": "sk-relay",
             "codexExtraArgs": ["--force_high_performance_gpu", "", "  ", " --enable-gpu "],
@@ -1613,6 +1648,9 @@ experimental_bearer_token = "sk-existing""#
         assert!(!updated.codex_app_native_menu_localization);
         assert!(updated.codex_app_service_tier_controls);
         assert!(updated.codex_goals_enabled);
+        assert!(updated.launch_proxy_enabled);
+        assert_eq!(updated.launch_proxy_url, "http://127.0.0.1:7890");
+        assert_eq!(updated.launch_no_proxy, "localhost,127.0.0.1,::1");
         assert_eq!(updated.relay_base_url, "https://relay.example.test/v1");
         assert_eq!(updated.relay_api_key, "sk-relay");
         assert_eq!(
