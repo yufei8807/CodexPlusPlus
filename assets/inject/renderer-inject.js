@@ -1416,6 +1416,26 @@
     return await codexServiceTierModulePromises.get(namePart);
   }
 
+  async function loadFirstCodexAppModule(nameParts) {
+    let lastError = null;
+    for (const namePart of nameParts) {
+      try {
+        return await loadCodexAppModule(namePart);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError || new Error(`未找到 Codex App asset: ${nameParts.join(", ")}`);
+  }
+
+  async function loadCodexRequestModule() {
+    return await loadFirstCodexAppModule([
+      "thread-context-inputs-",
+      "app-server-manager-signals-",
+      "app-server-manager-hooks-",
+    ]);
+  }
+
   async function codexSettingStorageModule() {
     const module = await loadCodexAppModule("setting-storage-");
     if (typeof module.n !== "function" || typeof module.s !== "function") {
@@ -3488,11 +3508,20 @@
     if (!codexPlusSettings().pluginMarketplaceUnlock) return;
     const patch = async () => {
       try {
-        const module = await loadCodexAppModule("app-server-manager-signals-");
+        const module = await loadCodexRequestModule();
         const candidates = Object.values(module).filter((value) => value && typeof value === "object");
         let patchedCount = 0;
         for (const candidate of candidates) {
           if (patchPluginMarketplaceRequestClient(candidate)) patchedCount += 1;
+          if (candidate?.requestClient && patchPluginMarketplaceRequestClient(candidate.requestClient)) patchedCount += 1;
+          if (typeof candidate.getDefault === "function") {
+            try {
+              const manager = candidate.getDefault();
+              if (patchPluginMarketplaceRequestClient(manager)) patchedCount += 1;
+              if (manager?.requestClient && patchPluginMarketplaceRequestClient(manager.requestClient)) patchedCount += 1;
+            } catch {
+            }
+          }
           if (typeof candidate.sendRequest !== "function" && typeof candidate.get === "function") {
             try {
               if (patchPluginMarketplaceRequestClient(candidate.get())) patchedCount += 1;
@@ -4966,11 +4995,20 @@
     if (window.__codexPlusAppServerModelRequestPatchInstalled === codexAppServerModelRequestPatchVersion) return;
     const patch = async () => {
       try {
-        const module = await loadCodexAppModule("app-server-manager-signals-");
+        const module = await loadCodexRequestModule();
         const candidates = Object.values(module).filter((value) => value && typeof value === "object");
         let patchedCount = 0;
         for (const candidate of candidates) {
           if (patchAppServerModelRequestClient(candidate)) patchedCount += 1;
+          if (candidate?.requestClient && patchAppServerModelRequestClient(candidate.requestClient)) patchedCount += 1;
+          if (typeof candidate.getDefault === "function") {
+            try {
+              const manager = candidate.getDefault();
+              if (patchAppServerModelRequestClient(manager)) patchedCount += 1;
+              if (manager?.requestClient && patchAppServerModelRequestClient(manager.requestClient)) patchedCount += 1;
+            } catch {
+            }
+          }
           if (typeof candidate.sendRequest !== "function" && typeof candidate.get === "function") {
             try {
               if (patchAppServerModelRequestClient(candidate.get())) patchedCount += 1;
@@ -5680,8 +5718,23 @@
 
   async function refreshRecentConversationsForHost() {
     try {
-      const signals = await import("./assets/app-server-manager-signals-C1h8B-R-.js");
-      if (typeof signals.rn === "function") await signals.rn("refresh-recent-conversations-for-host", { hostId: "local", sortKey: "updated_at" });
+      const module = await loadCodexRequestModule();
+      for (const value of Object.values(module || {})) {
+        if (typeof value?.refreshRecentConversations === "function") {
+          await value.refreshRecentConversations({ sortKey: "updated_at" });
+          return;
+        }
+        if (typeof value?.getDefault === "function") {
+          try {
+            const manager = value.getDefault();
+            if (typeof manager?.refreshRecentConversations === "function") {
+              await manager.refreshRecentConversations({ sortKey: "updated_at" });
+              return;
+            }
+          } catch (_) {}
+        }
+      }
+      throw new Error("refreshRecentConversations unavailable");
     } catch (error) {
       window.__codexProjectMoveRefreshFailures = window.__codexProjectMoveRefreshFailures || [];
       window.__codexProjectMoveRefreshFailures.push(String(error?.stack || error));
