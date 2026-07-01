@@ -630,6 +630,22 @@ impl LaunchHooks for DefaultLaunchHooks {
         settings: &BackendSettings,
         extra_args: &[String],
     ) -> anyhow::Result<CodexLaunch> {
+        let launch_proxy = launch_proxy_config(settings);
+        let launch_proxy_env = launch_proxy.as_ref().map(|config| config.env_map.clone());
+        let _ = crate::diagnostic_log::append_diagnostic_log(
+            "launcher.proxy_configuration",
+            serde_json::json!({
+                "debug_port": debug_port,
+                "app_dir": app_dir.to_string_lossy(),
+                "enabled": settings.launch_proxy_enabled,
+                "configured_proxy_url": settings.launch_proxy_url.trim(),
+                "resolved_proxy_url": launch_proxy.as_ref().map(|config| config.proxy_url.as_str()),
+                "no_proxy": launch_proxy.as_ref().map(|config| config.no_proxy.as_str()),
+                "source": launch_proxy.as_ref().map(|config| config.source).unwrap_or(
+                    if settings.launch_proxy_enabled { "unresolved" } else { "disabled" }
+                ),
+            }),
+        );
         let native_menu_localization_enabled = settings.codex_app_native_menu_localization;
         let native_menu_inspector_port =
             native_menu_localization_enabled.then(|| select_native_menu_inspector_port(debug_port));
@@ -680,7 +696,19 @@ impl LaunchHooks for DefaultLaunchHooks {
             } else {
                 MacosCleanupPolicy::QuitIfNotPreviouslyRunning
             };
-            let command = if let Some(inspector_port) = native_menu_inspector_port {
+            let use_direct_launch = launch_proxy_env.is_some();
+            let command = if use_direct_launch {
+                if let Some(inspector_port) = native_menu_inspector_port {
+                    build_codex_command_with_native_menu_inspector(
+                        app_dir,
+                        debug_port,
+                        inspector_port,
+                        &launch_extra_args,
+                    )
+                } else {
+                    build_codex_command(app_dir, debug_port, &launch_extra_args)
+                }
+            } else if let Some(inspector_port) = native_menu_inspector_port {
                 build_macos_open_command_with_native_menu_inspector(
                     app_dir,
                     debug_port,
@@ -693,10 +721,17 @@ impl LaunchHooks for DefaultLaunchHooks {
             let executable = command
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("macOS open command is empty"))?;
-            let child = Command::new(executable)
+            let mut child_command = Command::new(executable);
+            child_command
                 .args(&command[1..])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::null());
+            if let Some(env_map) = &launch_proxy_env {
+                for (key, value) in env_map {
+                    child_command.env(key, value);
+                }
+            }
+            let child = child_command
                 .spawn()
                 .context("failed to launch macOS Codex app")?;
             *self.child.lock().await = Some(child);
@@ -705,7 +740,11 @@ impl LaunchHooks for DefaultLaunchHooks {
             }
             return Ok(CodexLaunch::Process {
                 command,
-                wait_strategy: ProcessWaitStrategy::ExternalWaitCommand,
+                wait_strategy: if use_direct_launch {
+                    ProcessWaitStrategy::TrackedChild
+                } else {
+                    ProcessWaitStrategy::ExternalWaitCommand
+                },
                 macos_cleanup_policy: Some(cleanup_policy),
             });
         }
@@ -728,6 +767,11 @@ impl LaunchHooks for DefaultLaunchHooks {
             .args(&command[1..])
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(env_map) = &launch_proxy_env {
+            for (key, value) in env_map {
+                child_command.env(key, value);
+            }
+        }
         #[cfg(windows)]
         child_command.creation_flags(crate::windows_integration::CREATE_NO_WINDOW);
         let child = child_command
@@ -902,6 +946,61 @@ impl LaunchHooks for DefaultLaunchHooks {
             } => {}
         }
     }
+}
+
+#[derive(Clone)]
+struct LaunchProxyConfig {
+    proxy_url: String,
+    no_proxy: String,
+    source: &'static str,
+    env_map: Vec<(String, String)>,
+}
+
+fn launch_proxy_config(settings: &BackendSettings) -> Option<LaunchProxyConfig> {
+    if !settings.launch_proxy_enabled {
+        return None;
+    }
+
+    let (proxy_url, source) =
+        if let Some(proxy_url) = normalize_proxy_url(&settings.launch_proxy_url) {
+            (proxy_url, "settings")
+        } else if let Some(proxy_url) = crate::proxy::detect_system_proxy() {
+            (proxy_url, "system")
+        } else {
+            return None;
+        };
+    let no_proxy = if settings.launch_no_proxy.trim().is_empty() {
+        "localhost,127.0.0.1,::1".to_string()
+    } else {
+        settings.launch_no_proxy.trim().to_string()
+    };
+
+    Some(LaunchProxyConfig {
+        proxy_url: proxy_url.clone(),
+        no_proxy: no_proxy.clone(),
+        source,
+        env_map: vec![
+            ("HTTP_PROXY".to_string(), proxy_url.clone()),
+            ("HTTPS_PROXY".to_string(), proxy_url.clone()),
+            ("ALL_PROXY".to_string(), proxy_url.clone()),
+            ("http_proxy".to_string(), proxy_url.clone()),
+            ("https_proxy".to_string(), proxy_url.clone()),
+            ("all_proxy".to_string(), proxy_url),
+            ("NO_PROXY".to_string(), no_proxy.clone()),
+            ("no_proxy".to_string(), no_proxy),
+        ],
+    })
+}
+
+fn normalize_proxy_url(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return Some(trimmed.to_string());
+    }
+    Some(format!("http://{trimmed}"))
 }
 
 async fn handle_helper_connection(
