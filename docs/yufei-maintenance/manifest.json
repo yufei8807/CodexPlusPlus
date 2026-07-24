@@ -1,0 +1,17 @@
+{
+  "fork_url": "https://github.com/yufei8807/CodexPlusPlus.git",
+  "upstream_url": "https://github.com/BigPizzaV3/CodexPlusPlus.git",
+  "base_tag": "v1.2.42",
+  "patch_root": "patches",
+  "tracked_files": [
+    "assets/inject/renderer-inject.js",
+    "apps/codex-plus-manager/src/App.tsx",
+    "apps/codex-plus-launcher/src/main.rs",
+    "crates/codex-plus-core/src/settings.rs",
+    "crates/codex-plus-core/src/launcher.rs",
+    "crates/codex-plus-core/tests/launcher.rs"
+  ],
+  "tracked_user_scripts": [
+    "market-codex-context-used-meter.js"
+  ]
+}
