@@ -1,0 +1,81 @@
+2026-06-18
+- Upgraded maintenance branch to upstream tag v1.2.14 on branch custom/v1.2.14-yufei.
+- Fixed upgrade script PATH bootstrap so npm can be found from common nvm/Homebrew installs during escalated runs.
+- Fixed upgrade script to build Rust targets in release mode before installing release binaries.
+- Adapted crates/codex-plus-core/src/launcher.rs override to upstream protocol proxy API changes by forwarding the incoming User-Agent header.
+- Rebuilt and reinstalled /Applications/Codex++.app and /Applications/Codex++ 管理工具.app, then re-signed both apps.
+2026-06-22
+- Migrated docs/yufei-maintenance from file-copy overrides to per-file patches.
+- Added apply-customizations.sh and refresh-patches.sh, with legacy override script names forwarding to the new patch-based flow.
+- Updated upgrade-to-tag.sh to apply patches and refresh the embedded base_tag in the copied maintenance snapshot.
+- Regenerated patch files for the current v1.2.14 customization set and removed the obsolete overrides directory.
+- Upgraded the customized branch and local app install to upstream tag v1.2.18.
+- Reworked the v1.2.18 manager and launcher customizations so the maintenance patch set preserves only the proxy-related local behavior without deleting newer upstream features.
+- Rebuilt and reinstalled /Applications/Codex++.app and /Applications/Codex++ 管理工具.app, then regenerated and validated the v1.2.18 patch set on a clean worktree.
+- Repointed the context/account usage customization from the removed upstream app-server-manager-signals asset to the v1.2.18 thread-context-inputs asset family, added multi-candidate module discovery in renderer-inject, and reinstalled the updated user script plus rebuilt apps.
+- Tightened the context/account usage user script startup path so it prefers queryClient from the app signal scope and avoids forcing account/rateLimits/read during the initial startup window when Codex has not hydrated its usage cache yet.
+2026-06-29
+- Upgraded the maintained customization branch to upstream tag v1.2.23.
+- Rebased the renderer inject, manager UI, launcher activation, settings proxy persistence, and launcher proxy injection patches onto v1.2.23.
+- Validated the patch set by applying all five maintained patches onto a clean v1.2.23 checkout before rebuilding.
+2026-07-01
+- Upgraded the maintained customization branch to upstream tag v1.2.25.
+- Rebased the manager settings UI, launcher activation, and launcher proxy injection patches onto v1.2.25 while preserving the existing usage panel and proxy customizations.
+- Validated the patch set by applying all five maintained patches onto a clean v1.2.25 checkout before rebuilding.
+- Upgraded the maintained customization branch to upstream tag v1.2.26.
+- Confirmed the existing five-file patch set applied cleanly to v1.2.26 without additional rebasing work, then rebuilt and reinstalled both local apps.
+- Upgraded the maintained customization branch to upstream tag v1.2.27.
+- Confirmed the existing five-file patch set applied cleanly to v1.2.27 without additional rebasing work, then rebuilt and reinstalled both local apps.
+- Upgraded the maintained customization branch to upstream tag v1.2.28.
+- Confirmed the existing five-file patch set applied cleanly to v1.2.28 without additional rebasing work, then rebuilt and reinstalled both local apps.
+2026-07-02
+- Restored the patch-based `market-codex-context-used-meter.js` user script from backup version v58 in both the maintenance layer and the live `~/.config/Codex++/user_scripts/` directory after abandoning the no-patch experiment.
+- Upgraded the maintained customization branch to upstream tag v1.2.30.
+- Reapplied the five maintained source patches and restored the tracked `market-codex-context-used-meter.js` user script while creating branch `custom/v1.2.30-yufei`.
+- Rebuilt and reinstalled /Applications/Codex++.app and /Applications/Codex++ 管理工具.app from the v1.2.30 checkout, then re-signed both apps.
+- Validated the maintenance flow on a clean v1.2.30 worktree by applying all five patches plus the tracked user script and confirming the expected five-file diff summary.
+2026-07-07
+- Fetched upstream and found new tags v1.2.31 and v1.2.32 while the maintained base was still v1.2.30.
+- Initial `upgrade-to-tag.sh` attempt to v1.2.32 was blocked by the existing uncommitted patch-state worktree and then by an outdated `apps/codex-plus-manager/src/App.tsx.patch` hunk.
+- Stashed the old v1.2.30 patch-state as `pre-v1.2.32-upgrade-patch-state`, manually rebased the manager settings UI and core settings patch content onto v1.2.32, and refreshed the full five-file patch set with `base_tag` updated to v1.2.32.
+- Re-ran focused `codex-plus-core` tests for the launch-proxy settings paths, rebuilt launcher and manager release binaries, validated the refreshed patch set on a clean v1.2.32 worktree, and reinstalled both patched apps into /Applications.
+2026-07-14
+- Fetched upstream and found new tags v1.2.33, v1.2.34, and v1.2.35 while the maintained base was v1.2.32.
+- Stashed the old v1.2.32 patch-state as `pre-v1.2.35-package-patch-state`, manually rebased the renderer inject request-module patch onto v1.2.35, applied the remaining four maintained patches cleanly, and refreshed the full patch set with `base_tag` updated to v1.2.35.
+- Validated the refreshed patch set on a clean v1.2.35 worktree, ran the focused launch-proxy settings test, and rebuilt the launcher plus manager release binaries.
+- Packaged `dist/macos/CodexPlusPlus-1.2.35-macos-arm64.dmg`; `hdiutil verify` passed and SHA256 is `6ee6c3f238a46d56d23d94759e4f861822449c7c2292fc70929bc42a61975567`.
+2026-07-15
+- Fetched upstream and found new tag v1.2.36 while the maintained base was v1.2.35.
+- Stashed the old v1.2.35 patch-state as `pre-v1.2.36-upgrade-patch-state`, upgraded to branch `custom/v1.2.36-yufei`, and applied all five maintained source patches plus the tracked `market-codex-context-used-meter.js` user script.
+- Rebuilt launcher and manager release binaries, reinstalled `/Applications/Codex++.app` and `/Applications/Codex++ 管理工具.app`, then re-signed both apps.
+- Verified installed launcher binary markers for the proxy customization and validated the full patch/user-script flow on a clean v1.2.36 worktree with the expected five-file diff summary.
+2026-07-17
+- Fetched upstream and found new tags v1.2.37 and v1.2.38 while the maintained base was v1.2.36.
+- Stashed the old v1.2.36 patch-state as `pre-v1.2.38-upgrade-patch-state`, upgraded to branch `custom/v1.2.38-yufei`, and manually rebased the renderer inject request-module patch plus launcher proxy injection patch onto upstream v1.2.38 changes.
+- Refreshed the full five-file patch set with `base_tag` updated to v1.2.38 and preserved the tracked `market-codex-context-used-meter.js` user script.
+- Rebuilt launcher and manager release binaries with the stale local proxy environment disabled, reinstalled `/Applications/Codex++.app` and `/Applications/Codex++ 管理工具.app`, then re-signed both apps.
+- Validated the refreshed patch/user-script flow on a clean v1.2.38 worktree, verified installed launcher binary proxy markers, and ran `cargo test -p codex-plus-core settings_store_update_persists_launch_proxy_settings -- --nocapture`.
+2026-07-20
+- Fetched upstream and found new tags v1.2.39, v1.2.40, and v1.2.41 while the maintained base was v1.2.38.
+- Stashed the old v1.2.38 patch-state as `pre-v1.2.41-upgrade-patch-state`, upgraded to branch `custom/v1.2.41-yufei`, and applied all five maintained source patches plus the tracked `market-codex-context-used-meter.js` user script cleanly.
+- Refreshed the full five-file patch set with `base_tag` updated to v1.2.41 and preserved the tracked user script.
+- Rebuilt launcher and manager release binaries with the stale local proxy environment disabled, reinstalled `/Applications/Codex++.app` and `/Applications/Codex++ 管理工具.app`, then re-signed both apps.
+- Validated the refreshed patch/user-script flow on a clean v1.2.41 worktree, verified installed launcher binary proxy/version markers, and ran `cargo test -p codex-plus-core settings_store_update_persists_launch_proxy_settings -- --nocapture`.
+
+2026-07-20
+- Fixed macOS Codex++ startup slowness when launchProxyEnabled is enabled by preserving LaunchServices /usr/bin/open for .app launches and passing the proxy through Chromium --proxy-server/--proxy-bypass-list arguments instead of direct-launching the app executable.
+- Added a focused launcher regression test for generated Chromium proxy arguments and refreshed the patch set, including crates/codex-plus-core/tests/launcher.rs in the maintenance manifest.
+- Ran cargo fmt and focused codex-plus-core tests: launcher_fast_startup_adds_statsig_fast_fail_argument_when_enabled, settings_store_update_persists_launch_proxy_settings, and launcher_launch_proxy_adds_chromium_proxy_arguments.
+- Rebuilt and reinstalled /Applications/Codex++.app and /Applications/Codex++ 管理工具.app after the startup proxy-launch fix; installed hashes are 0aea7d0cb7f40f428e4a2ec2fc80007e38d8cccfe4744ef11f8b27f5aa83ae18 and a97b4cf7f60eaaedbbdbaa11460df68caccb07fbd24f4dd61c6b2c1806d36508.
+
+2026-07-24
+- Fetched upstream and found new tag v1.2.42 while maintained base was v1.2.41.
+- Stashed the previous v1.2.41 patch-state as pre-v1.2.42-upgrade-patch-state, upgraded to branch custom/v1.2.42-yufei, and applied all maintained source patches plus market-codex-context-used-meter.js.
+- Rebuilt and reinstalled /Applications/Codex++.app and /Applications/Codex++ 管理工具.app, then re-signed both apps; installed hashes are 367e73651ee42172ccd40b04a5ce27fd438b73b121010ec4d9fdbe9755886123 and 5bb50ae16066803156d6a9e1bcc0d1acac6b8cc63b7cb3c147b1944dfff75c10.
+- Refreshed the v1.2.42 patch set, validated it on a clean v1.2.42 worktree, and ran focused codex-plus-core tests for proxy args, proxy setting persistence, and fast startup.
+
+2026-07-28
+- Fetched upstream and found new tag v1.2.43 while maintained base was v1.2.42.
+- Upgraded to branch custom/v1.2.43-yufei and applied all six maintained source patches plus market-codex-context-used-meter.js cleanly.
+- Rebuilt and reinstalled /Applications/Codex++.app and /Applications/Codex++ 管理工具.app, then re-signed both apps and verified their signatures and v1.2.43/proxy markers.
+- Validated the patch set on a clean v1.2.43 worktree with exactly the six manifest-tracked files changed and ran focused codex-plus-core tests for proxy args, proxy setting persistence, and fast startup.

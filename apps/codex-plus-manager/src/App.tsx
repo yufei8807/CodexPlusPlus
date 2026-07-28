@@ -176,6 +176,9 @@ type RemotePluginMarketplaceResult = CommandResult<{
 type BackendSettings = {
   codexAppPath: string;
   codexExtraArgs: string[];
+  launchProxyEnabled: boolean;
+  launchProxyUrl: string;
+  launchNoProxy: string;
   providerSyncEnabled: boolean;
   providerSyncSavedProviders: string[];
   providerSyncManualProviders: string[];
@@ -761,6 +764,9 @@ const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string
 const defaultSettings: BackendSettings = {
   codexAppPath: "",
   codexExtraArgs: [],
+  launchProxyEnabled: false,
+  launchProxyUrl: "",
+  launchNoProxy: "localhost,127.0.0.1,::1",
   providerSyncEnabled: false,
   providerSyncSavedProviders: [],
   providerSyncManualProviders: [],
@@ -5158,6 +5164,36 @@ function SettingsScreen({
       <Panel>
         <CardHead title={t("Codex 启动参数")} detail={t("启动 Codex App 时追加到默认 CDP 参数后。留空则保持默认启动行为。")} />
         <CardContent>
+          <div className="field-grid two-column">
+            <Field
+              label="专属代理"
+              description="仅对 Codex++ 启动的 Codex 生效，不影响其他应用。启用后 macOS 会改为直接启动可执行文件以传递代理环境变量。"
+            >
+              <label className="check-row">
+                <input
+                  checked={form.launchProxyEnabled}
+                  onChange={(event) => onFormChange({ ...form, launchProxyEnabled: event.currentTarget.checked })}
+                  type="checkbox"
+                />
+                <span>启用专属代理</span>
+              </label>
+            </Field>
+            <Field label="NO_PROXY">
+              <Input
+                placeholder="localhost,127.0.0.1,::1"
+                value={form.launchNoProxy}
+                onChange={(event) => onFormChange({ ...form, launchNoProxy: event.currentTarget.value })}
+              />
+            </Field>
+          </div>
+          <Field label="代理地址">
+            <Input
+              placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7890"
+              value={form.launchProxyUrl}
+              onChange={(event) => onFormChange({ ...form, launchProxyUrl: event.currentTarget.value })}
+            />
+          </Field>
+          <p className="field-hint">支持 HTTP 和 SOCKS5。留空时会尝试读取系统代理设置。</p>
           <Field label={t("额外参数")}>
             <Textarea
               className="launch-args-input"

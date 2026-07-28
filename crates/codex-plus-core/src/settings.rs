@@ -322,6 +322,12 @@ pub struct BackendSettings {
     pub codex_app_path: String,
     #[serde(rename = "codexExtraArgs", default)]
     pub codex_extra_args: Vec<String>,
+    #[serde(rename = "launchProxyEnabled", default)]
+    pub launch_proxy_enabled: bool,
+    #[serde(rename = "launchProxyUrl", default)]
+    pub launch_proxy_url: String,
+    #[serde(rename = "launchNoProxy", default)]
+    pub launch_no_proxy: String,
     #[serde(rename = "providerSyncEnabled", default)]
     pub provider_sync_enabled: bool,
     #[serde(rename = "providerSyncSavedProviders", default)]
@@ -477,6 +483,9 @@ impl Default for BackendSettings {
         Self {
             codex_app_path: String::new(),
             codex_extra_args: Vec::new(),
+            launch_proxy_enabled: false,
+            launch_proxy_url: String::new(),
+            launch_no_proxy: "localhost,127.0.0.1,::1".to_string(),
             provider_sync_enabled: false,
             provider_sync_saved_providers: Vec::new(),
             provider_sync_manual_providers: Vec::new(),
@@ -1038,6 +1047,21 @@ fn merge_known_setting_fields(target: &mut Map<String, Value>, source: &Map<Stri
     if let Some(value) = source.get("providerSyncEnabled").and_then(Value::as_bool) {
         target.insert("providerSyncEnabled".to_string(), Value::Bool(value));
     }
+    if let Some(value) = source.get("launchProxyEnabled").and_then(Value::as_bool) {
+        target.insert("launchProxyEnabled".to_string(), Value::Bool(value));
+    }
+    if let Some(value) = source.get("launchProxyUrl").and_then(Value::as_str) {
+        target.insert(
+            "launchProxyUrl".to_string(),
+            Value::String(value.trim().to_string()),
+        );
+    }
+    if let Some(value) = source.get("launchNoProxy").and_then(Value::as_str) {
+        target.insert(
+            "launchNoProxy".to_string(),
+            Value::String(value.trim().to_string()),
+        );
+    }
     if let Some(value) = source.get("relayProfilesEnabled").and_then(Value::as_bool) {
         target.insert("relayProfilesEnabled".to_string(), Value::Bool(value));
     }
@@ -1381,6 +1405,8 @@ fn settings_to_object(settings: &BackendSettings) -> Map<String, Value> {
 }
 
 fn normalize_settings_config_sections(mut settings: BackendSettings) -> BackendSettings {
+    settings.launch_proxy_url = settings.launch_proxy_url.trim().to_string();
+    settings.launch_no_proxy = settings.launch_no_proxy.trim().to_string();
     let (common, extracted_context) =
         split_context_config_sections(&settings.relay_common_config_contents);
     let context = join_config_sections(&[
@@ -1619,12 +1645,15 @@ mod tests {
     #[test]
     fn settings_deserialize_ignores_removed_cli_wrapper_keys() {
         let settings: BackendSettings = serde_json::from_str(
-            r#"{"codexAppPath":"C:\\Portable\\Codex\\app","providerSyncEnabled":true,"codexGoalsEnabled":true,"cliWrapperEnabled":true,"cliWrapperBaseUrl":"https://example.test","cliWrapperApiKey":"sk-test","cliWrapperApiKeyEnv":""}"#,
+            r#"{"codexAppPath":"C:\\Portable\\Codex\\app","providerSyncEnabled":true,"codexGoalsEnabled":true,"launchProxyEnabled":true,"launchProxyUrl":" http://127.0.0.1:7890 ","launchNoProxy":" localhost,127.0.0.1 ","cliWrapperEnabled":true,"cliWrapperBaseUrl":"https://example.test","cliWrapperApiKey":"sk-test","cliWrapperApiKeyEnv":""}"#,
         )
         .unwrap();
         assert_eq!(settings.codex_app_path, r"C:\Portable\Codex\app");
         assert!(settings.provider_sync_enabled);
         assert!(settings.codex_goals_enabled);
+        assert!(settings.launch_proxy_enabled);
+        assert_eq!(settings.launch_proxy_url, " http://127.0.0.1:7890 ");
+        assert_eq!(settings.launch_no_proxy, " localhost,127.0.0.1 ");
         assert_eq!(settings.relay_base_url, default_relay_base_url());
         assert!(settings.codex_extra_args.is_empty());
         let saved = serde_json::to_value(&settings).unwrap();
@@ -2293,6 +2322,24 @@ experimental_bearer_token = "sk-existing""#
         assert_eq!(updated.codex_app_stepwise_max_output_tokens, 100);
         assert_eq!(updated.codex_app_stepwise_timeout_ms, 60000);
         assert_eq!(store.load().unwrap(), updated);
+    }
+
+    #[test]
+    fn settings_store_update_persists_launch_proxy_settings() {
+        let dir = temp_dir();
+        let store = SettingsStore::new(dir.join("settings.json"));
+
+        let updated = store
+            .update(json!({
+                "launchProxyEnabled": true,
+                "launchProxyUrl": " http://127.0.0.1:7890 ",
+                "launchNoProxy": " localhost,127.0.0.1,::1 "
+            }))
+            .unwrap();
+
+        assert!(updated.launch_proxy_enabled);
+        assert_eq!(updated.launch_proxy_url, "http://127.0.0.1:7890");
+        assert_eq!(updated.launch_no_proxy, "localhost,127.0.0.1,::1");
     }
 
     #[test]
