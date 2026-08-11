@@ -1,0 +1,57 @@
+--- a/assets/inject/renderer-inject.js
++++ b/assets/inject/renderer-inject.js
+@@ -2327,8 +2327,28 @@
+       codexServiceTierModulePromises.set(namePart, promise);
+     }
+     return await codexServiceTierModulePromises.get(namePart);
++  }
++
++  async function loadFirstCodexAppModule(nameParts) {
++    let lastError = null;
++    for (const namePart of nameParts) {
++      try {
++        return await loadCodexAppModule(namePart);
++      } catch (error) {
++        lastError = error;
++      }
++    }
++    throw lastError || new Error(`未找到 Codex App asset: ${nameParts.join(", ")}`);
+   }
+ 
++  async function loadCodexRequestModule() {
++    return await loadFirstCodexAppModule([
++      "thread-context-inputs-",
++      "app-server-manager-signals-",
++      "app-server-manager-hooks-",
++    ]);
++  }
++
+   async function loadOptionalCodexAppModule(namePart) {
+     try {
+       return await loadCodexAppModule(namePart);
+@@ -6973,8 +6993,23 @@
+ 
+   async function refreshRecentConversationsForHost() {
+     try {
+-      const signals = await import("./assets/app-server-manager-signals-C1h8B-R-.js");
+-      if (typeof signals.rn === "function") await signals.rn("refresh-recent-conversations-for-host", { hostId: "local", sortKey: "updated_at" });
++      const module = await loadCodexRequestModule();
++      for (const value of Object.values(module || {})) {
++        if (typeof value?.refreshRecentConversations === "function") {
++          await value.refreshRecentConversations({ sortKey: "updated_at" });
++          return;
++        }
++        if (typeof value?.getDefault === "function") {
++          try {
++            const manager = value.getDefault();
++            if (typeof manager?.refreshRecentConversations === "function") {
++              await manager.refreshRecentConversations({ sortKey: "updated_at" });
++              return;
++            }
++          } catch (_) {}
++        }
++      }
++      throw new Error("refreshRecentConversations unavailable");
+     } catch (error) {
+       window.__codexProjectMoveRefreshFailures = window.__codexProjectMoveRefreshFailures || [];
+       window.__codexProjectMoveRefreshFailures.push(String(error?.stack || error));

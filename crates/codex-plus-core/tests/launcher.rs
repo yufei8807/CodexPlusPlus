@@ -563,6 +563,19 @@ fn launcher_fast_startup_adds_statsig_fast_fail_argument_when_enabled() {
 }
 
 #[test]
+fn launcher_launch_proxy_adds_chromium_proxy_arguments() {
+    let settings = BackendSettings {
+        launch_proxy_enabled: true,
+        launch_proxy_url: "127.0.0.1:7890".to_string(),
+        ..BackendSettings::default()
+    };
+    let args = build_codex_arguments_for_settings(9229, &settings);
+
+    assert!(args.contains(&"--proxy-server=http://127.0.0.1:7890".to_string()));
+    assert!(args.contains(&"--proxy-bypass-list=localhost;127.0.0.1;::1".to_string()));
+}
+
+#[test]
 fn launcher_native_menu_inspector_arguments_are_added_before_extra_args() {
     let app_dir = PathBuf::from(r"C:\Codex\app");
     let extra_args = vec!["--force_high_performance_gpu".to_string()];
