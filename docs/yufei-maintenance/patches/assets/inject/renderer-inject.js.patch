@@ -1,0 +1,67 @@
+--- a/assets/inject/renderer-inject.js
++++ b/assets/inject/renderer-inject.js
+@@ -2350,8 +2350,28 @@
+       codexServiceTierModulePromises.set(namePart, promise);
+     }
+     return await codexServiceTierModulePromises.get(namePart);
++  }
++
++  async function loadFirstCodexAppModule(nameParts) {
++    let lastError = null;
++    for (const namePart of nameParts) {
++      try {
++        return await loadCodexAppModule(namePart);
++      } catch (error) {
++        lastError = error;
++      }
++    }
++    throw lastError || new Error(`未找到 Codex App asset: ${nameParts.join(", ")}`);
+   }
+ 
++  async function loadCodexRequestModule() {
++    return await loadFirstCodexAppModule([
++      "thread-context-inputs-",
++      "app-server-manager-signals-",
++      "app-server-manager-hooks-",
++    ]);
++  }
++
+   async function loadOptionalCodexAppModule(namePart) {
+     try {
+       return await loadCodexAppModule(namePart);
+@@ -6980,19 +7000,23 @@
+ 
+   async function refreshRecentConversationsForHost() {
+     try {
+-      const signals = await loadOptionalCodexAppModule("app-server-manager-signals-");
+-      const sendRequest = Object.values(signals || {}).find((candidate) => {
+-        if (typeof candidate !== "function") return false;
+-        try {
+-          const source = Function.prototype.toString.call(candidate).replace(/\s+/g, "");
+-          return /^function[$\w]+\(e,t\)\{return[$\w]+\.sendRequest\(e,t\)\}$/.test(source);
+-        } catch {
+-          return false;
++      const module = await loadCodexRequestModule();
++      for (const value of Object.values(module || {})) {
++        if (typeof value?.refreshRecentConversations === "function") {
++          await value.refreshRecentConversations({ sortKey: "updated_at" });
++          return true;
+         }
+-      });
+-      if (typeof sendRequest !== "function") return false;
+-      await sendRequest("refresh-recent-conversations-for-host", { hostId: "local", sortKey: "updated_at" });
+-      return true;
++        if (typeof value?.getDefault === "function") {
++          try {
++            const manager = value.getDefault();
++            if (typeof manager?.refreshRecentConversations === "function") {
++              await manager.refreshRecentConversations({ sortKey: "updated_at" });
++              return true;
++            }
++          } catch (_) {}
++        }
++      }
++      return false;
+     } catch (error) {
+       window.__codexProjectMoveRefreshFailures = window.__codexProjectMoveRefreshFailures || [];
+       window.__codexProjectMoveRefreshFailures.push(String(error?.stack || error));
